@@ -1,6 +1,7 @@
 """Editor regression coverage against a disposable database, never development data."""
 import importlib
 import json
+from hashlib import sha256
 from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
@@ -354,6 +355,11 @@ class EditorServiceTests(TestCase):
         self.assertEqual((result['objects_total'], result['objects_with_type'],
                           result['objects_controlled']), (3, 2, 1))
         self.assertEqual((result['assigned_types_total'], result['assigned_types_controlled']), (1, 1))
+        packages = api.list_packages(self.user.pk, self.obj.Slg_id, include_stats=True)['results']
+        second_package = next(package for package in packages if package['id'] == b.pk)
+        self.assertEqual((second_package['object_count'], second_package['assigned_types_controlled']), (2, 1))
+        objects = api.get_package_objects(self.user.pk, self.obj.Slg_id, b.pk)['results']
+        self.assertEqual([obj['id'] for obj in objects], [self.classified.pk, second.pk])
 
     def test_audit_and_projection_failure_roll_back_bulk(self):
         for target in ('slg.services.editor_api.LogEntry.objects.create', 'slg.mtoa_sync.sync_objs_to_mtoa'):
@@ -415,6 +421,64 @@ class EditorTransportTests(TransactionTestCase):
             self.user.is_active = False
             self.user.save()
             self.assertEqual(self.rpc(client, headers=headers).status_code, 401)
+
+    def test_integration_credential_reads_with_view_permissions_and_cannot_apply(self):
+        from starlette.testclient import TestClient
+        from djangoproject.asgi import application
+
+        secret = 'integration-test-key'
+        headers = {'Authorization': f'Bearer {secret}'}
+        with override_settings(
+            ELIGIUS_INTEGRATION_USERNAME=self.user.username,
+            ELIGIUS_INTEGRATION_TOKEN_SHA256=sha256(secret.encode()).hexdigest(),
+            ELIGIUS_INTEGRATION_EXPIRES_AT='2099-01-01T00:00:00Z',
+        ), TestClient(application) as client:
+            preview = api.preview(self.user.pk, 'assign_coin_type', [self.obj.pk], {'Typ': self.typ.pk})
+            denied = self.rpc(client, 'tools/call', {'name': 'assign_coin_type',
+                'arguments': {'preview_token': preview['preview_token'], 'confirmed': True}}, headers)
+            self.assertTrue(denied.json()['result']['isError'])
+            self.obj.refresh_from_db()
+            self.assertIsNone(self.obj.Typ_id)
+
+            self.user.groups.clear()
+            self.user.user_permissions.add(*Permission.objects.filter(content_type__app_label='slg',
+                codename__in=['view_obj', 'view_muenztyp']))
+            workflow = Workflow.objects.create(name='kontrolliert', reihenfolge=9)
+            Muenztyp.objects.filter(pk=self.typ.pk).update(workflow=workflow)
+            status = self.rpc(client, 'tools/call', {'name': 'get_coin_types_status',
+                'arguments': {'type_ids': [self.typ.pk, self.typ.pk + 1000]}}, headers).json()['result']
+            self.assertFalse(status.get('isError'), status)
+            values = status.get('structuredContent') or json.loads(status['content'][0]['text'])
+            self.assertEqual(values['missing_ids'], [self.typ.pk + 1000])
+            self.assertTrue(values['results'][0]['controlled'])
+            self.assertEqual(values['results'][0]['workflow']['id'], workflow.pk)
+            rest = Client()
+            response = rest.post('/api/objekte/bulk/', {'invnrs': [self.obj.invnr], 'Slg': self.obj.Slg_id},
+                                 content_type='application/json', HTTP_AUTHORIZATION=headers['Authorization'])
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()['objects'][self.obj.invnr]['id'], self.obj.pk)
+            refused = rest.post('/api/objekte/zitatgruppe/', {}, content_type='application/json',
+                                HTTP_AUTHORIZATION=headers['Authorization'])
+            self.assertIn(refused.status_code, (401, 403))
+            with override_settings(ELIGIUS_INTEGRATION_EXPIRES_AT='2000-01-01T00:00:00Z'):
+                self.assertEqual(self.rpc(client, headers=headers).status_code, 401)
+
+    def test_bulk_identifies_ambiguous_inventory_and_respects_collection(self):
+        client = Client()
+        headers = {'HTTP_AUTHORIZATION': 'Token ' + self.token}
+        other = Slg.objects.create(name='Other collection')
+        Obj.objects.create(invnr=self.obj.invnr, Slg=other, Objekttyp=None, workflow=None)
+
+        def bulk(**scope):
+            return client.post('/api/objekte/bulk/', {'invnrs': [self.obj.invnr, 'missing'], **scope},
+                               content_type='application/json', **headers)
+
+        result = bulk().json()
+        self.assertEqual(result['ambiguous_invnrs'], [self.obj.invnr])
+        self.assertEqual(result['unmatched_invnrs'], ['missing'])
+        result = bulk(Slg=self.obj.Slg_id).json()
+        self.assertEqual(result['objects'][self.obj.invnr]['id'], self.obj.pk)
+        self.assertEqual(bulk(Slg=True).status_code, 400)
 
     def test_vocabulary_tools_over_editor_transport(self):
         from slg.models import Herstellung

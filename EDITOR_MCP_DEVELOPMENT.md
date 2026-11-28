@@ -21,14 +21,31 @@ Accept: application/json, text/event-stream
 
 Alternativ Django-Session mit passendem `X-CSRFToken`-Header für POST.
 Die bestehende CSRF-Origin-Prüfung bleibt aktiv. URL-Tokens werden nicht
-akzeptiert. Kein neuer Token-Speicher oder OAuth-Discovery-Endpunkt; Clients
-müssen eigene Authentifizierungsheader oder Sessions unterstützen.
+akzeptiert. Clients müssen eigene Authentifizierungsheader oder Sessions unterstützen.
 
-Aktive Benutzer benötigen `slg.change_obj` oder `slg.change_muenztyp`, direkt
-oder über Django-Gruppen. Jede Schreibaktion prüft das jeweilige Modelrecht
-erneut. `is_staff` allein gewährt keinen Zugriff; aktive Superuser besitzen
-beide Rechte. Keine automatische Rechtezuweisung. Die bestehenden Modelrechte
-gelten global, nicht pro Sammlung.
+Für interne Abfragen genügen die jeweiligen Django-Rechte `slg.view_obj`,
+`slg.view_muenztyp` und/oder `slg.view_paket`. Beide Objekttyp-Rechte sind für
+gemeinsame Objekt- und Typstatistiken erforderlich. Jede Schreibaktion prüft
+weiterhin das passende `change_*`-Recht. Die Modelrechte gelten global.
+
+### Befristeter Lesezugang für Server-Integrationen
+
+Ein aktives Django-Konto ohne Staff- oder Schreibrechte mit den passenden
+`view_*`-Rechten anlegen. Ein zufälliges Geheimnis mit mindestens 32 Bytes
+Entropie erzeugen und nur dem Server des Clients geben. In Eligius den
+Kontonamen als `ELIGIUS_INTEGRATION_USERNAME`, den hexadezimalen SHA-256-Hash
+des Geheimnisses als `ELIGIUS_INTEGRATION_TOKEN_SHA256` und den Ablauf als
+`ELIGIUS_INTEGRATION_EXPIRES_AT` (ISO 8601 mit Zeitzone) konfigurieren.
+Der Client schickt `Authorization: Bearer <Geheimnis>`. Der Zugang gilt für
+freigegebene Katalog-Lesetools unter `/mcp/editor` und für
+`POST /api/objekte/bulk/`. Der Bulk-Aufruf akzeptiert optional `Slg`
+und `SlgTeil` als numerische IDs und meldet mehrdeutige Inventarnummern
+separat unter `ambiguous_invnrs`.
+
+`get_coin_types_status` liest bis zu 100 Typen mit Workflow, Zeitstempel
+und separater Liste fehlender IDs. `list_packages` kann mit
+`include_stats=true` Kontrollzahlen mitliefern. `get_package_objects`
+liefert Paketmitglieder seitenweise und sammlungsbezogen.
 
 ## Tools
 

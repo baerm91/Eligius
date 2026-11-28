@@ -188,6 +188,8 @@ def export_coin_states_api(request):
         'Slg',
         'SlgTeil',
         'Typ',
+        'workflow',
+        'Typ__workflow',
     )
     order_map = {invnr: index for index, invnr in enumerate(cleaned_invnrs)}
     rows = sorted(
@@ -207,6 +209,8 @@ def export_coin_states_api(request):
             'typ_pk': mztyp.pk if mztyp else None,
             'obj_modified_at': _export_datetime(obj.modified_at),
             'type_modified_at': _export_datetime(mztyp.modified_at) if mztyp else '',
+            'workflow_objekt': obj.workflow.name if obj.workflow_id else None,
+            'workflow_mztyp': mztyp.workflow.name if mztyp and mztyp.workflow_id else None,
             'sammlung': str(obj.Slg) if obj.Slg else '',
             'sammlungsteil': str(obj.SlgTeil) if obj.SlgTeil else '',
         })

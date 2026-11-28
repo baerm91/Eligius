@@ -20,7 +20,7 @@ def allowed_filter_names():
     """The same public filter whitelist for transports and page context."""
     # MTOA_FILTERS ist die tatsächlich ausgeführte Filterliste (u. a. 'objekttyp').
     return (set().union(*(set(c) for c in FILTER_PARAMETERS.values()))
-            | set(MTOA_FILTERS) | {'unbestimmt'})
+            | set(MTOA_FILTERS) | {'unbestimmt', 'Paket', 'pakete'})
 
 
 def int_filter_names():

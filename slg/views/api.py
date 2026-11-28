@@ -23,7 +23,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..authentication import QueryParamTokenAuthentication
+from ..authentication import IntegrationReadAuthentication, QueryParamTokenAuthentication
 from ..filters import is_int_qparam
 from ..helpers import get_matrix_from_muenztypen, get_timeline_data
 from ..models import (
@@ -260,9 +260,13 @@ class ObjektList(generics.ListAPIView):
 
 
 @api_view(['POST'])
-@authentication_classes([QueryParamTokenAuthentication, SessionAuthentication, TokenAuthentication])
+@authentication_classes([IntegrationReadAuthentication, QueryParamTokenAuthentication, SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def objekte_bulk_api(request):
+    if isinstance(request.auth, IntegrationReadAuthentication) and not request.user.has_perms(
+        ('slg.view_obj', 'slg.view_muenztyp')
+    ):
+        return Response({'error': 'Keine Leseberechtigung für Objekte und Münztypen.'}, status=403)
     payload = _request_object(request)
     raw_invnrs = payload.get('invnrs') or payload.get('objects') or []
     if not isinstance(raw_invnrs, list):
@@ -291,21 +295,36 @@ def objekte_bulk_api(request):
         'workflow',
         'rv_offizin',
     )
-    serialized = ObjInventorySerializer(queryset, many=True).data
+    for field in ('Slg', 'SlgTeil'):
+        if field not in payload:
+            continue
+        scope_id = payload[field]
+        if type(scope_id) is not int or scope_id < 1:
+            return Response({'error': f"'{field}' must be a positive integer"}, status=400)
+        queryset = queryset.filter(**{f'{field}_id': scope_id})
+
+    rows_by_inventory = {}
+    for obj in queryset.order_by('pk'):
+        rows_by_inventory.setdefault(str(obj.invnr or '').strip(), []).append(obj)
     objects = {}
-    matched_invnrs = set()
-    for obj in serialized:
-        invnr = str(obj.get('invnr') or '').strip()
-        if invnr and invnr not in objects:
-            objects[invnr] = obj
-            matched_invnrs.add(invnr)
+    ambiguous_invnrs = []
+    unmatched_invnrs = []
+    for invnr in cleaned_invnrs:
+        matches = rows_by_inventory.get(invnr, [])
+        if len(matches) == 1:
+            objects[invnr] = ObjInventorySerializer(matches[0]).data
+        elif matches:
+            ambiguous_invnrs.append(invnr)
+        else:
+            unmatched_invnrs.append(invnr)
 
     return Response({
         'ok': True,
         'requested': len(cleaned_invnrs),
         'matched': len(objects),
         'objects': objects,
-        'unmatched_invnrs': [invnr for invnr in cleaned_invnrs if invnr not in matched_invnrs],
+        'unmatched_invnrs': unmatched_invnrs,
+        'ambiguous_invnrs': ambiguous_invnrs,
     })
 
 

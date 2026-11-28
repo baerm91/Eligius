@@ -21,10 +21,17 @@ from rest_framework.request import Request
 from starlette.responses import JSONResponse
 
 from slg.operations import operation
+from slg.authentication import IntegrationReadAuthentication
 from slg.services import bildtyp_translations, editor_api, editor_persons, ui_translations, vocabulary_translations
 
 logger = logging.getLogger(__name__)
 _user_id = ContextVar('editor_mcp_user_id', default=None)
+_integration_read = ContextVar('editor_mcp_integration_read', default=False)
+INTEGRATION_READ_TOOLS = frozenset({
+    editor_api.get_editor_object, editor_api.get_workflow_statistics, editor_api.list_packages,
+    editor_api.get_package_workflow_statistics, editor_api.get_package_objects,
+    editor_api.get_coin_types_status, editor_api.search_coin_types,
+})
 ID = Annotated[int, Field(strict=True, ge=1)]
 IDs = Annotated[list[ID], Field(min_length=1, max_length=100)]
 Token = Annotated[str, Field(min_length=1, max_length=60000)]
@@ -55,10 +62,14 @@ for public_read in (public_mcp.search_objects, public_mcp.get_object, public_mcp
 
 async def _call(function, *args):
     user_id = _user_id.get()
+    integration_read = _integration_read.get()
     def run():
         close_old_connections()
         try:
-            editor_api.editor_user(user_id)
+            if function not in INTEGRATION_READ_TOOLS:
+                if integration_read:
+                    raise ValueError('Der Integrationszugang ist auf Katalog-Lesezugriffe beschränkt.')
+                editor_api.editor_user(user_id)
             return function(user_id, *args)
         finally:
             close_old_connections()
@@ -130,7 +141,7 @@ async def draft_ui_translations(translations: dict[str, str]) -> dict:
 
 @mcp.tool(annotations=READ)
 async def get_editor_object(object_id: ID) -> dict:
-    """Internal Obj data separated from related Muenztyp data. Requires change_obj permission."""
+    """Internal Obj data and, with type access, related Muenztyp data."""
     return await _call(editor_api.get_editor_object, object_id)
 
 
@@ -149,22 +160,38 @@ async def get_workflow_statistics(collection_id: ID,
 
 
 @mcp.tool(annotations=READ)
-async def list_packages(collection_id: ID, page: ID = 1) -> dict:
+async def list_packages(collection_id: ID, page: ID = 1, include_stats: bool = False) -> dict:
     """List public and internal packages with members of the specified collection.
 
     Returns stable package IDs and distinct object counts within that collection.
     Requires view_paket. Never returns individual object or inventory records.
     """
-    return await _call(editor_api.list_packages, collection_id, page)
+    return await _call(editor_api.list_packages, collection_id, page, include_stats)
 
 
 @mcp.tool(annotations=READ)
-async def get_package_workflow_statistics(collection_id: ID, package_ids: IDs) -> dict:
+async def get_package_workflow_statistics(
+    collection_id: ID, package_ids: IDs,
+    exclude_collection_part_ids: Annotated[list[ID], Field(max_length=100)] | None = None,
+) -> dict:
     """Read distinct object and coin-type workflow counts for the union of selected packages.
 
     Includes private packages, requires view_paket, and limits objects to the requested collection.
     """
-    return await _call(editor_api.get_package_workflow_statistics, collection_id, package_ids)
+    return await _call(editor_api.get_package_workflow_statistics, collection_id, package_ids,
+                       exclude_collection_part_ids)
+
+
+@mcp.tool(annotations=READ)
+async def get_package_objects(collection_id: ID, package_id: ID, page: ID = 1) -> dict:
+    """Read up to 100 package members per page with inventory number and object workflow."""
+    return await _call(editor_api.get_package_objects, collection_id, package_id, page)
+
+
+@mcp.tool(annotations=READ)
+async def get_coin_types_status(type_ids: IDs) -> dict:
+    """Read workflow names and modification timestamps for up to 100 coin types by ID."""
+    return await _call(editor_api.get_coin_types_status, type_ids)
 
 
 @mcp.tool(annotations=READ)
@@ -322,7 +349,8 @@ def _authenticate(scope):
         request.get_host()
         drf_request = Request(request)
         if 'authorization' in headers:
-            result = TokenAuthentication().authenticate(drf_request)
+            result = (IntegrationReadAuthentication().authenticate(drf_request)
+                      or TokenAuthentication().authenticate(drf_request))
         else:
             SessionMiddleware(lambda r: None).process_request(request)
             AuthenticationMiddleware(lambda r: None).process_request(request)
@@ -334,16 +362,21 @@ def _authenticate(scope):
             else:
                 result = None
         if result is None:
-            return None, 401
-        user, _ = result
-        editor_api.editor_user(user.pk)
-        return user.pk, 200
+            return None, False, 401
+        user, credential = result
+        is_integration = isinstance(credential, IntegrationReadAuthentication)
+        if not any(user.has_perm(f'slg.{action}_{model}') for action, model in (
+            ('view', 'obj'), ('view', 'muenztyp'), ('view', 'paket'),
+            ('change', 'obj'), ('change', 'muenztyp'),
+        )):
+            return None, False, 403
+        return user.pk, is_integration, 200
     except APIException as exc:
-        return None, 403 if exc.status_code == 403 else 401
+        return None, False, 403 if exc.status_code == 403 else 401
     except DisallowedHost:
-        return None, 400
+        return None, False, 400
     except ValueError:
-        return None, 403
+        return None, False, 403
     finally:
         close_old_connections()
 
@@ -359,14 +392,16 @@ async def authenticated_app(scope, receive, send):
     if scope.get('type') != 'http':
         await _reject_non_http(scope, receive, send)
         return
-    user_id, status = await sync_to_async(_authenticate, thread_sensitive=False)(scope)
+    user_id, is_integration, status = await sync_to_async(_authenticate, thread_sensitive=False)(scope)
     if user_id is None:
-        response = JSONResponse({'detail': 'Authentifizierung oder Bearbeitungsberechtigung fehlt.'},
+        response = JSONResponse({'detail': 'Authentifizierung oder Zugriffsberechtigung fehlt.'},
             status_code=status, headers={'WWW-Authenticate': 'Token'} if status == 401 else {})
         await response(scope, receive, send)
         return
     token = _user_id.set(user_id)
+    integration_token = _integration_read.set(is_integration)
     try:
         await http_app(scope, receive, send)
     finally:
+        _integration_read.reset(integration_token)
         _user_id.reset(token)

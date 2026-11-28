@@ -58,6 +58,17 @@ def editor_user(user_id, model=None):
     return user
 
 
+def reader_user(user_id, *models):
+    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if user is None or not all(
+        user.has_perm(f'slg.view_{model._meta.model_name}')
+        or (model is not Paket and user.has_perm(f'slg.change_{model._meta.model_name}'))
+        for model in models
+    ):
+        raise ValueError('Keine Leseberechtigung für die angeforderten Daten.')
+    return user
+
+
 def row_state(row):
     return json_value({f.attname: getattr(row, f.attname) for f in row._meta.concrete_fields})
 
@@ -213,12 +224,14 @@ def apply(user_id, action, preview_token, confirmed=False):
 
 
 def get_editor_object(user_id, object_id):
-    editor_user(user_id, Obj)
+    user = reader_user(user_id, Obj)
     obj = Obj.objects.filter(pk=object_id).select_related('Typ').first()
     if obj is None:
         raise ValueError('Objekt existiert nicht.')
+    can_read_type = any(user.has_perm(perm) for perm in (
+        'slg.view_muenztyp', 'slg.change_muenztyp', 'slg.change_obj'))
     return {'model': 'Obj', 'object_id': obj.pk, 'object_data': row_state(obj),
-            'coin_type': row_state(obj.Typ) if obj.Typ_id else None,
+            'coin_type': row_state(obj.Typ) if obj.Typ_id and can_read_type else None,
             'type_data_source': 'Muenztyp' if obj.Typ_id else 'Obj',
             'notice': 'Direkte Altangaben bleiben gespeichert; bei gesetztem Typ gelten die Typangaben.'}
 
@@ -235,7 +248,7 @@ def get_workflow_statistics(user_id, collection_id, exclude_collection_part_ids=
     excluded collection parts. Types are counted once each, however many objects
     are assigned; their own Muenztyp workflow decides "kontrolliert".
     """
-    editor_user(user_id)
+    reader_user(user_id, Obj, Muenztyp)
     from slg.services.public_api import filter_request
     from slg.services.search import _get_filtered_mtoa_queryset
     if type(collection_id) is not int or collection_id < 1:
@@ -280,11 +293,9 @@ def get_workflow_statistics(user_id, collection_id, exclude_collection_part_ids=
     }
 
 
-def list_packages(user_id, collection_id, page=1):
+def list_packages(user_id, collection_id, page=1, include_stats=False):
     """Return package metadata and scoped membership counts for an editor."""
-    user = editor_user(user_id)
-    if not user.has_perm('slg.view_paket'):
-        raise ValueError('Keine Leseberechtigung für Pakete.')
+    reader_user(user_id, Paket, *((Obj, Muenztyp) if include_stats else ()))
     if type(collection_id) is not int or collection_id < 1 or type(page) is not int or page < 1:
         raise ValueError('Positive Sammlungs-ID und Seite erforderlich.')
     page_size = 100
@@ -292,17 +303,28 @@ def list_packages(user_id, collection_id, page=1):
         object_count=Count('obj', filter=Q(obj__Slg_id=collection_id), distinct=True))
         .filter(object_count__gt=0).order_by('name', 'pk'))
     start = (page - 1) * page_size
-    results = list(packages.values('id', 'name', 'slug', 'object_count',
-                                   'ist_arbeitspaket', 'online_freigegeben')[start:start + page_size + 1])
+    fields = ['id', 'name', 'slug', 'object_count', 'ist_arbeitspaket',
+              'online_freigegeben', 'bearbeitet_am']
+    if include_stats:
+        scope = Q(obj__Slg_id=collection_id)
+        controlled = Q(obj__workflow__name__iexact=CONTROLLED_WORKFLOW_NAME)
+        type_controlled = Q(obj__Typ__workflow__name__iexact=CONTROLLED_WORKFLOW_NAME)
+        packages = packages.annotate(
+            objects_with_type=Count('obj', filter=scope & Q(obj__Typ_id__isnull=False), distinct=True),
+            objects_controlled=Count('obj', filter=scope & controlled, distinct=True),
+            assigned_types_total=Count('obj__Typ', filter=scope, distinct=True),
+            assigned_types_controlled=Count('obj__Typ', filter=scope & type_controlled, distinct=True),
+        )
+        fields += ['objects_with_type', 'objects_controlled', 'assigned_types_total',
+                   'assigned_types_controlled']
+    results = json_value(list(packages.values(*fields)[start:start + page_size + 1]))
     return {'collection_id': collection_id, 'page': page,
             'has_more': len(results) > page_size, 'results': results[:page_size]}
 
 
-def get_package_workflow_statistics(user_id, collection_id, package_ids):
+def get_package_workflow_statistics(user_id, collection_id, package_ids, exclude_collection_part_ids=None):
     """Count the union of objects in selected editor packages for one collection."""
-    user = editor_user(user_id)
-    if not user.has_perm('slg.view_paket'):
-        raise ValueError('Keine Leseberechtigung für Pakete.')
+    reader_user(user_id, Paket, Obj, Muenztyp)
     if (type(collection_id) is not int or collection_id < 1 or not package_ids
             or len(package_ids) > 100 or any(type(i) is not int or i < 1 for i in package_ids)
             or len(set(package_ids)) != len(package_ids)):
@@ -311,6 +333,12 @@ def get_package_workflow_statistics(user_id, collection_id, package_ids):
     if Paket.objects.filter(pk__in=package_ids).count() != len(package_ids):
         raise ValueError('Mindestens ein ausgewähltes Paket ist nicht verfügbar.')
     objects = Obj.objects.filter(Slg_id=collection_id, pakete__pk__in=package_ids).order_by()
+    excluded = exclude_collection_part_ids or []
+    if (len(excluded) > MAX_BULK or any(type(i) is not int or i < 1 for i in excluded)
+            or len(set(excluded)) != len(excluded)):
+        raise ValueError('Höchstens 100 verschiedene positive Sammlungsteil-IDs erforderlich.')
+    if excluded:
+        objects = objects.exclude(SlgTeil_id__in=excluded)
     workflows = Workflow.objects.filter(name__iexact=CONTROLLED_WORKFLOW_NAME)
     if not workflows.exists():
         raise ValueError('Der Workflow „kontrolliert“ ist nicht konfiguriert.')
@@ -321,11 +349,43 @@ def get_package_workflow_statistics(user_id, collection_id, package_ids):
         assigned_types_total=Count('Typ', distinct=True),
         assigned_types_controlled=Count('Typ', filter=Q(Typ__workflow__in=workflows), distinct=True),
     )
-    return {'collection_id': collection_id, 'package_ids': package_ids, **counts}
+    return {'collection_id': collection_id, 'package_ids': package_ids,
+            'exclude_collection_part_ids': sorted(excluded), **counts}
+
+
+def get_package_objects(user_id, collection_id, package_id, page=1):
+    reader_user(user_id, Paket, Obj, Muenztyp)
+    if any(type(value) is not int or value < 1 for value in (collection_id, package_id, page)):
+        raise ValueError('Positive Sammlungs-ID, Paket-ID und Seite erforderlich.')
+    if not Paket.objects.filter(pk=package_id).exists():
+        raise ValueError('Paket ist nicht verfügbar.')
+    page_size = 100
+    start = (page - 1) * page_size
+    rows = Obj.objects.filter(Slg_id=collection_id, pakete__pk=package_id).order_by('pk')
+    fields = ('id', 'invnr', 'SlgTeil_id', 'Typ_id', 'workflow_id', 'workflow__name', 'modified_at')
+    results = json_value(list(rows.values(*fields)[start:start + page_size + 1]))
+    return {'collection_id': collection_id, 'package_id': package_id, 'page': page,
+            'has_more': len(results) > page_size, 'results': results[:page_size]}
+
+
+def get_coin_types_status(user_id, type_ids):
+    reader_user(user_id, Muenztyp)
+    if (not isinstance(type_ids, list) or not 1 <= len(type_ids) <= MAX_BULK
+            or any(type(i) is not int or i < 1 for i in type_ids) or len(set(type_ids)) != len(type_ids)):
+        raise ValueError('1–100 verschiedene positive Münztyp-IDs erforderlich.')
+    rows = Muenztyp.objects.filter(pk__in=type_ids).order_by('pk')
+    results = json_value(list(rows.values('id', 'workflow_id', 'workflow__name', 'modified_at')))
+    for row in results:
+        name = row.pop('workflow__name')
+        row['workflow'] = (
+            {'id': row['workflow_id'], 'name': name} if row['workflow_id'] is not None else None
+        )
+        row['controlled'] = name.casefold() == CONTROLLED_WORKFLOW_NAME if name is not None else None
+    return {'results': results, 'missing_ids': sorted(set(type_ids) - {row['id'] for row in results})}
 
 
 def search_coin_types(user_id, mint_id=None, nominal_id=None, page=1):
-    editor_user(user_id)
+    reader_user(user_id, Muenztyp)
     if type(page) is not int or page < 1:
         raise ValueError('Positive Seite erforderlich.')
     qs = Muenztyp.objects.order_by('pk')
@@ -335,6 +395,6 @@ def search_coin_types(user_id, mint_id=None, nominal_id=None, page=1):
         qs = qs.filter(Nominal_id=nominal_id)
     count = qs.count()
     rows = qs[(page - 1) * 25:page * 25]
-    fields = ('id', 'muenztyptitel', *TYPE_FIELDS)
+    fields = ('id', 'muenztyptitel', *TYPE_FIELDS, 'workflow', 'modified_at')
     return {'total': count, 'page': page, 'has_more': page * 25 < count,
             'results': json_value(list(rows.values(*fields)))}
