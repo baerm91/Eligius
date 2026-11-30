@@ -150,12 +150,32 @@ def sync_slg_on_save(sender, instance, *, raw, using, **kwargs):
         _sync_or_enqueue(instance)
 
 
+@receiver(pre_save, sender='slg.SlgTeil')
+def remember_slgteil_changes(sender, instance, *, raw, using, update_fields, **kwargs):
+    instance._mtoa_slgteil_changed = False
+    if raw or mtoa_sync_is_disabled() or instance.pk is None:
+        return
+    fields = {
+        'name', 'bildurl', 'bild_endung_av', 'bild_endung_rv', 'entferne_zeichen',
+        'bilder_lokal', 'lokaler_unterordner', 'idfk_Slg_SlgTeil_id',
+    }
+    previous = sender.objects.using(using).filter(pk=instance.pk).values(*fields).first()
+    if previous is None:
+        return
+    if update_fields is not None:
+        fields &= set(update_fields) | (
+            {'idfk_Slg_SlgTeil_id'} if 'idfk_Slg_SlgTeil' in update_fields else set()
+        )
+    # Die Stammdaten-Zuordnung bestimmt den Bildpfad nur bei lokalen Bildern.
+    if not instance.bilder_lokal:
+        fields.discard('idfk_Slg_SlgTeil_id')
+    instance._mtoa_slgteil_changed = any(previous[field] != getattr(instance, field) for field in fields)
+
+
 @receiver(post_save, sender='slg.SlgTeil')
-def sync_slgteil_on_save(sender, instance, **kwargs):
-    """Bei Änderungen am Sammlungsteil ebenfalls Thumbnail-/Bildpfade neu synchronisieren."""
-    from .models import Obj
-    if not kwargs.get('raw'):
-        _sync_queryset(Obj.objects.filter(SlgTeil_id=instance.pk))
+def sync_slgteil_on_save(sender, instance, *, raw, **kwargs):
+    if not raw and not mtoa_sync_is_disabled() and instance._mtoa_slgteil_changed:
+        _sync_or_enqueue(instance)
 
 
 @receiver(pre_save, sender='slg.Obj_Person')
@@ -252,6 +272,8 @@ def authority_objects(name, pks):
     """Alle Objekte, deren MTOA-Zeile einen dieser Vokabulareinträge anzeigt."""
     from .models import Obj, Obj_Person, Mztyp_Person, AvBildtyp_Schlagwort, RvBildtyp_Schlagwort
     pks = list(pks)
+    if name == 'slgteil':
+        return Obj.objects.filter(SlgTeil_id__in=pks)
     if name == 'slg':
         return Obj.objects.filter(Q(Slg_id__in=pks) | Q(SlgTeil__idfk_Slg_SlgTeil_id__in=pks))
     if name in ('person', 'personfunktion'):

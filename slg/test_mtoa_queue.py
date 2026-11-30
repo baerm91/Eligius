@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from slg import mtoa_queue
 from slg.admin import HerstellungAdmin
-from slg.models import Herstellung, MtoaSyncAuftrag, MuenztypObjektAnzeige, Obj, Slg, Workflow
+from slg.models import Herstellung, MtoaSyncAuftrag, MuenztypObjektAnzeige, Obj, Slg, SlgTeil, Workflow
 
 
 class MtoaQueueTests(TestCase):
@@ -109,3 +109,36 @@ class CollectionSyncTests(TestCase):
         self.assertEqual(mtoa_queue.process_queue(), 1)
         self.row.refresh_from_db()
         self.assertEqual(self.row.av_url, 'https://images.example.test/HK-1a00.jpg')
+
+
+class CollectionPartSyncTests(TestCase):
+    def setUp(self):
+        self.collection = Slg.objects.create(name='Landessammlungen Niederösterreich')
+        self.part = SlgTeil.objects.create(name='Römische Archäologie')
+        self.obj = Obj.objects.create(invnr='1', Slg=self.collection, SlgTeil=self.part,
+                                      workflow=None, Objekttyp=None)
+
+    def test_admin_parent_only_change_does_not_rebuild_remote_images(self):
+        self.client.force_login(User.objects.create_superuser('part-editor'))
+        url = reverse('admin:slg_slgteil_change', args=[self.part.pk])
+        with mock.patch('slg.signals._sync_or_enqueue') as sync:
+            response = self.client.post(url, {
+                'name': self.part.name, 'idfk_Slg_SlgTeil': self.collection.pk,
+                'bild_endung_av': 'a00', 'bild_endung_rv': 'r00', '_save': '',
+            })
+        self.assertEqual(response.status_code, 302)
+        self.part.refresh_from_db()
+        self.assertEqual(self.part.idfk_Slg_SlgTeil, self.collection)
+        sync.assert_not_called()
+
+    def test_large_local_image_change_runs_through_queue(self):
+        self.part.bilder_lokal = True
+        self.part.save(update_fields=['bilder_lokal'])
+        self.part.idfk_Slg_SlgTeil = self.collection
+        with mock.patch.object(mtoa_queue, 'INLINE_LIMIT', 0), mock.patch('slg.mtoa_queue.start_worker'):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.part.save(update_fields=['idfk_Slg_SlgTeil'])
+        self.assertTrue(MtoaSyncAuftrag.objects.filter(model_label='slg.SlgTeil', object_pk=self.part.pk).exists())
+        self.assertEqual(mtoa_queue.process_queue(), 1)
+        row = MuenztypObjektAnzeige.objects.get(obj_id=self.obj.pk)
+        self.assertIn('/landessammlungen-niederosterreich/', row.av_url)
