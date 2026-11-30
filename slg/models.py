@@ -38,7 +38,7 @@ def format_dat_verb(von, bis, ad_suffix_below=None):
 	return text
 
 
-def build_bild_urls_for_invnr(invnr, slg=None, slgteil=None):
+def resolve_bildpfad(slg=None, slgteil=None):
 	basis_url = None
 	endung_av = None
 	endung_rv = None
@@ -80,6 +80,11 @@ def build_bild_urls_for_invnr(invnr, slg=None, slgteil=None):
 		endung_rv = slg.bild_endung_rv or endung_rv or ''
 		entferne_zeichen = slg.entferne_zeichen or entferne_zeichen or ''
 
+	return basis_url, endung_av, endung_rv, entferne_zeichen
+
+
+def build_bild_urls_for_invnr(invnr, slg=None, slgteil=None):
+	basis_url, endung_av, endung_rv, entferne_zeichen = resolve_bildpfad(slg, slgteil)
 	resolved_invnr = invnr or ''
 	if entferne_zeichen:
 		resolved_invnr = resolved_invnr.replace(entferne_zeichen, '')

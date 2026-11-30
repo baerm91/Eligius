@@ -26,6 +26,7 @@ from .admin_imports import (
     ObjResource as ObjResource,
     SafeField as SafeField,
 )
+from .admin_collection_parts import SlgTeilAdmin
 from .admin_packages import ObjPaketZuweisungAdmin, ObjPaketZuweisungResource as ObjPaketZuweisungResource, PaketAdmin
 from .services.type_metadata import (
     _host_matches,
@@ -1047,11 +1048,6 @@ class ObjInline(admin.TabularInline):
     #         return reverse("Objekt", kwargs={"id": self.id})
 
 
-
-class SlgTeilAdmin(admin.ModelAdmin):
-    search_fields = ('name',)
-    list_display = ('name',)
-    # inlines = (Obj_SlgTeil,)  # Entfernt - Objekte sollen nicht mehr angezeigt werden
 
 class MuenztypAdmin(ImportExportModelAdmin, CloneModelAdmin,):
 

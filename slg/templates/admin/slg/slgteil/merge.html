@@ -1,0 +1,30 @@
+{% extends "admin/base_site.html" %}
+{% block extrastyle %}{{ block.super }}
+<style>
+.part-merge {max-width: 65rem}
+.part-merge article {border-top: 1px solid var(--hairline-color); padding: .85rem 0; overflow-wrap: anywhere}
+.part-merge article h3 {margin: 0 0 .4rem}
+.part-merge article p {margin: .35rem 0}
+.part-merge button {margin: .4rem 0}
+.part-merge footer {margin-top: 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 1rem}
+.part-merge .warning {background: var(--message-warning-bg); padding: .75rem}
+</style>{% endblock %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Start</a> › <a href="{{ return_url }}">Sammlungsteile</a> › Zusammenführen</div>{% endblock %}
+{% block content %}
+<form method="post" class="part-merge">{% csrf_token %}
+<input type="hidden" name="action" value="merge_parts">
+<p><strong>{{ collection }}</strong> · Wählen Sie den Teil, der erhalten bleibt. Die übrigen ausgewählten Teile werden nach der Bestätigung entfernt und ihre Objekte dem Ziel zugeordnet.</p>
+{% if different_paths %}<p class="warning" role="status"><strong>Unterschiedliche Bildpfade oder Dateinamen.</strong> Bei der Zusammenführung können sich Bildadressen ändern. Bilddateien werden dabei nicht verschoben.</p>{% endif %}
+{% for row in rows %}
+<input type="hidden" name="{{ action_checkbox_name }}" value="{{ row.part.pk }}">
+<article><h3>{{ row.part.name }} <small>(ID {{ row.part.pk }})</small></h3>
+<p>{{ row.count }} Objekt{{ row.count|pluralize:"e" }} · Bildpfad: {{ row.path|default:"Kein Bildpfad hinterlegt" }}</p>
+{% if row.example %}<p><strong>Inv.-Nr. {{ row.example }}</strong><br>Bisher: {{ row.before|default:"Keine Bildadresse" }}<br>Am Ziel: {{ row.after|default:"Keine Bildadresse" }}</p>{% endif %}
+{% if row.part == target %}<strong>Gewähltes Ziel</strong>{% else %}<button type="submit" class="button" name="target" value="{{ row.part.pk }}">Als Ziel wählen</button>{% endif %}
+</article>{% endfor %}
+<footer>{% if target %}<button type="submit" class="button default" form="confirm-merge">In „{{ target.name }}“ zusammenführen</button>{% endif %}
+<a href="{{ return_url }}">Abbrechen</a></footer></form>
+{% if target %}<form method="post" id="confirm-merge">{% csrf_token %}
+<input type="hidden" name="action" value="merge_parts"><input type="hidden" name="target" value="{{ target.pk }}"><input type="hidden" name="confirm" value="1"><input type="hidden" name="revision" value="{{ revision }}">
+{% for row in rows %}<input type="hidden" name="{{ action_checkbox_name }}" value="{{ row.part.pk }}">{% endfor %}</form>{% endif %}
+{% endblock %}
