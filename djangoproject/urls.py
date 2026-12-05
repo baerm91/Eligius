@@ -25,6 +25,7 @@ from django.views.decorators.cache import cache_page
 from django.views.decorators.csrf import csrf_protect
 from slg.language_views import switch_language
 from django.views.i18n import JavaScriptCatalog
+from django.views.generic import TemplateView
 from django.views.decorators.http import last_modified
 from django.utils import timezone
 from rest_framework import routers, serializers, viewsets
@@ -52,6 +53,9 @@ if not settings.DEBUG:
     ui_js_view = last_modified(lambda request, **kwargs: _ui_js_last_modified)(cache_page(60 * 60 * 6)(ui_js_view))
 
 urlpatterns = [
+    path('google08d264f6f3dcadbd.html', TemplateView.as_view(
+        template_name='slg/google08d264f6f3dcadbd.html',
+    )),
     # Technische SEO: robots.txt und Sitemap-Index mit Teil-Sitemaps
     path('robots.txt', seo.robots_txt, name='robots_txt'),
     path('sitemap.xml', seo.sitemap_index, name='sitemap_index'),
