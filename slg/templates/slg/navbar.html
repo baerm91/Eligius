@@ -25,20 +25,6 @@
       <style>.cc-window.cc-invisible { visibility: hidden; }</style>
     {% endblock stylesheets %}
 
-    <!-- Google Analytics wird nur geladen, wenn Cookies akzeptiert wurden -->
-    <script>
-      function loadGoogleAnalytics() {
-        var script = document.createElement('script');
-        script.async = true;
-        script.src = 'https://www.googletagmanager.com/gtag/js?id=G-5D038YT858';
-        document.head.appendChild(script);
-
-        window.dataLayer = window.dataLayer || [];
-        function gtag(){dataLayer.push(arguments);}
-        gtag('js', new Date());
-        gtag('config', 'G-5D038YT858');
-      }
-    </script>
 </head>
 <body>
   <div class="site-wrap">
@@ -136,6 +122,24 @@
     {% translate "Mehr erfahren" as cookie_link %}
     {% translate "Cookie-Einstellungen" as cookie_title %}
     window.addEventListener("load", function(){
+      let matomoLoaded = false;
+      function loadMatomo(status) {
+        if (status !== window.cookieconsent.status.allow || matomoLoaded) return;
+        matomoLoaded = true;
+
+        const baseUrl = 'https://fbka.donau-uni.ac.at/matomo/';
+        const queue = window._paq = window._paq || [];
+        queue.push(['setTrackerUrl', baseUrl + 'matomo.php']);
+        queue.push(['setSiteId', '2']);
+        queue.push(['trackPageView']);
+        queue.push(['enableLinkTracking']);
+
+        const script = document.createElement('script');
+        script.async = true;
+        script.src = baseUrl + 'matomo.js';
+        document.head.appendChild(script);
+      }
+
       window.cookieconsent.initialise({
         "window": '<div role="dialog" aria-live="polite" aria-label="{{ cookie_title|escapejs }}" {% verbatim %}aria-describedby="cookieconsent:desc" class="cc-window {{classes}}">{{children}}</div>{% endverbatim %}',
         {% verbatim %}
@@ -165,16 +169,8 @@
           "link": "{{ cookie_link|escapejs }}",
           "href": "/datenschutz/"
         },
-        onInitialise: function(status) {
-          if (status === cookieconsent.status.allow) {
-            loadGoogleAnalytics();
-          }
-        },
-        onStatusChange: function(status) {
-          if (status === cookieconsent.status.allow) {
-            loadGoogleAnalytics();
-          }
-        }
+        onInitialise: loadMatomo,
+        onStatusChange: loadMatomo
       })
     });
     </script>
