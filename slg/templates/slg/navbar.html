@@ -111,12 +111,15 @@
         <a href="{% url 'impressum' %}">{% translate "Impressum" %}</a>
         <span class="footer-sep">&bull;</span>
         <a href="{% url 'datenschutz' %}">{% translate "Datenschutzerklärung" %}</a>
+        <button id="analytics-choice" type="button" hidden data-withdraw="{% translate "Webanalyse widerrufen" %}" data-settings="{% translate "Cookie-Einstellungen" %}"></button>
+        <span id="analytics-feedback" role="status"></span>
       </nav>
     </footer>
 
     <script defer src="{% static 'vendor/cookieconsent/cookieconsent.min.js' %}"></script>
     <script>
-    {% translate "Diese Website verwendet Cookies, um Ihnen das beste Erlebnis auf unserer Webseite zu ermöglichen." as cookie_message %}
+    {% translate "Mit Ihrer Zustimmung verwendet Eligius Matomo, um Seitenaufrufe, Downloads und Klicks auf externe Links auszuwerten. Sie können Ihre Zustimmung jederzeit in der Fußzeile widerrufen." as cookie_message %}
+    {% translate "Ihre Einwilligung wurde widerrufen." as consent_withdrawn %}
     {% translate "Ablehnen" as cookie_dismiss %}
     {% translate "Akzeptieren" as cookie_allow %}
     {% translate "Mehr erfahren" as cookie_link %}
@@ -124,22 +127,48 @@
     window.addEventListener("load", function(){
       if (window.location.hostname !== 'eligius.donau-uni.ac.at') return;
 
-      let matomoLoaded = false;
-      function loadMatomo(status) {
-        if (status !== window.cookieconsent.status.allow || matomoLoaded) return;
-        matomoLoaded = true;
+      const choice = document.getElementById('analytics-choice');
+      const feedback = document.getElementById('analytics-feedback');
+      const baseUrl = 'https://fbka.donau-uni.ac.at/matomo/';
+      let trackerLoading = false;
+      let trackerReady = false;
+      let tracking = false;
 
-        const baseUrl = 'https://fbka.donau-uni.ac.at/matomo/';
-        const queue = window._paq = window._paq || [];
-        queue.push(['setTrackerUrl', baseUrl + 'matomo.php']);
-        queue.push(['setSiteId', '2']);
-        queue.push(['trackPageView']);
-        queue.push(['enableLinkTracking']);
-
-        const script = document.createElement('script');
-        script.async = true;
-        script.src = baseUrl + 'matomo.js';
-        document.head.appendChild(script);
+      function updateConsent(status) {
+        const allowed = status === window.cookieconsent.status.allow;
+        choice.hidden = !status;
+        choice.textContent = allowed ? choice.dataset.withdraw : choice.dataset.settings;
+        if (!allowed) {
+          if (tracking) {
+            window._paq.push(['forgetConsentGiven']);
+            window._paq.push(['deleteCookies']);
+            tracking = false;
+          }
+          return;
+        }
+        feedback.textContent = '';
+        if (tracking) return;
+        if (trackerReady) {
+          window._paq.push(['setConsentGiven']);
+          window._paq.push(['trackPageView']);
+          window._paq.push(['enableLinkTracking']);
+          tracking = true;
+        } else if (!trackerLoading) {
+          trackerLoading = true;
+          window._paq = window._paq || [];
+          window._paq.push(['requireConsent']);
+          window._paq.push(['setTrackerUrl', baseUrl + 'matomo.php']);
+          window._paq.push(['setSiteId', '2']);
+          const script = document.createElement('script');
+          script.async = true;
+          script.src = baseUrl + 'matomo.js';
+          script.onload = () => {
+            trackerReady = true;
+            updateConsent(this.getStatus());
+          };
+          script.onerror = () => { trackerLoading = false; };
+          document.head.appendChild(script);
+        }
       }
 
       window.cookieconsent.initialise({
@@ -169,11 +198,30 @@
           "deny": "{{ cookie_dismiss|escapejs }}",
           "allow": "{{ cookie_allow|escapejs }}",
           "link": "{{ cookie_link|escapejs }}",
-          "href": "/datenschutz/"
+          "href": "{% url 'datenschutz' %}#matomo"
         },
-        onInitialise: loadMatomo,
-        onStatusChange: loadMatomo
-      })
+        onInitialise: updateConsent,
+        onStatusChange: updateConsent
+      }, function(popup) {
+        const channel = window.BroadcastChannel ? new BroadcastChannel('eligius-analytics') : null;
+        function syncConsent() {
+          updateConsent.call(popup, popup.getStatus());
+        }
+        if (channel) channel.onmessage = syncConsent;
+        window.addEventListener('pageshow', syncConsent);
+        window.addEventListener('focus', syncConsent);
+        choice.addEventListener('click', function() {
+          if (popup.getStatus() === window.cookieconsent.status.allow) {
+            popup.setStatus(window.cookieconsent.status.deny);
+            feedback.textContent = '{{ consent_withdrawn|escapejs }}';
+            if (channel) channel.postMessage('withdraw');
+          } else {
+            feedback.textContent = '';
+            popup.revokeChoice();
+            document.querySelector('.cc-deny')?.focus();
+          }
+        });
+      });
     });
     </script>
   </div>

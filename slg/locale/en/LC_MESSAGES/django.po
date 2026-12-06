@@ -38,11 +38,8 @@ msgstr "Menu"
 msgid "Sprache"
 msgstr "Language"
 
-msgid ""
-"Diese Website verwendet Cookies, um Ihnen das beste Erlebnis auf unserer "
-"Webseite zu ermöglichen."
-msgstr ""
-"This website uses cookies to give you the best experience on our website."
+msgid "Mit Ihrer Zustimmung verwendet Eligius Matomo, um Seitenaufrufe, Downloads und Klicks auf externe Links auszuwerten. Sie können Ihre Zustimmung jederzeit in der Fußzeile widerrufen."
+msgstr "With your consent, Eligius uses Matomo to analyse page views, downloads and clicks on external links. You can withdraw your consent at any time in the footer."
 
 msgid "Ablehnen"
 msgstr "Decline"
@@ -1851,17 +1848,8 @@ msgstr "Website:"
 msgid "Mit Ihrer Einwilligung erfasst Matomo Seitenaufrufe, Downloads und Klicks auf externe Links. Die Messdaten werden an fbka.donau-uni.ac.at übermittelt."
 msgstr "With your consent, Matomo records page views, downloads and clicks on external links. The analytics data is sent to fbka.donau-uni.ac.at."
 
-msgid ""
-"Diese Website verwendet Cookies. Technisch notwendige Cookies gewährleisten "
-"die Grundfunktionalität der Website und werden automatisch gesetzt. Analyse-"
-"Cookies (Matomo) werden nur mit Ihrer ausdrücklichen Einwilligung "
-"über den Cookie-Banner aktiviert. Sie können Ihre Einwilligung jederzeit "
-"widerrufen, indem Sie die Cookies in Ihrem Browser löschen."
-msgstr ""
-"This website uses cookies. It automatically sets strictly necessary cookies "
-"to provide its basic functionality. Analytics cookies (Matomo) are"
-" only activated if you expressly consent through the cookie banner. You can "
-"withdraw your consent at any time by deleting cookies in your browser."
+msgid "Eligius verwendet technisch notwendige Cookies für die Grundfunktionen der Website. Auf der Produktionswebsite werden Matomo-Cookies erst nach Ihrer Zustimmung gesetzt. Über „Webanalyse widerrufen“ in der Fußzeile können Sie die Erfassung jederzeit beenden."
+msgstr "Eligius uses essential cookies for basic website functions. On the production website, Matomo cookies are set only after you give consent. Select “Withdraw analytics consent” in the footer at any time to stop tracking."
 
 
 msgid ""
@@ -2521,3 +2509,9 @@ msgstr "Sort by dupondius evidence"
 
 msgid "Nach As-Belegen sortieren"
 msgstr "Sort by as evidence"
+
+msgid "Webanalyse widerrufen"
+msgstr "Withdraw analytics consent"
+
+msgid "Ihre Einwilligung wurde widerrufen."
+msgstr "Your consent has been withdrawn."
