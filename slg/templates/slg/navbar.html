@@ -122,6 +122,8 @@
     {% translate "Mehr erfahren" as cookie_link %}
     {% translate "Cookie-Einstellungen" as cookie_title %}
     window.addEventListener("load", function(){
+      if (window.location.hostname !== 'eligius.donau-uni.ac.at') return;
+
       let matomoLoaded = false;
       function loadMatomo(status) {
         if (status !== window.cookieconsent.status.allow || matomoLoaded) return;
