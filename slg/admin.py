@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import IntegrityError, transaction, models
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
@@ -413,7 +414,13 @@ class SlgInformationAdmin(ImportExportModelAdmin,):
         return ", ".join([s.name for s in obj.schlagworte.all()])
     display_schlagworte.short_description = 'Schlagworte'
 
-class SlgView(nested_admin.NestedModelAdmin):
+class PublicSiteLinkMixin:
+    def view_on_site(self, obj):
+        base = settings.ELIGIUS_PUBLIC_BASE_URL or 'https://eligius.donau-uni.ac.at'
+        return base + obj.get_absolute_url()
+
+
+class SlgView(PublicSiteLinkMixin, nested_admin.NestedModelAdmin):
     # PERFORMANCE-OPTIMIERUNG: Nested-Inlines deaktiviert für deutlich bessere Performance
     inlines = []  # SlgInformation wird separat über den eigenen Admin verwaltet
     exclude = ['created_at']
@@ -1024,14 +1031,14 @@ class RvBildrandAdmin(admin.ModelAdmin):
     ordering = ['name']
     search_fields = ['name']
 
-class Obj_SlgTeil(admin.TabularInline):
+class Obj_SlgTeil(PublicSiteLinkMixin, admin.TabularInline):
     model = Obj
     exclude = ['avleg','avbeschr', 'rvleg', 'rvbeschr','av_img', 'rv_img']
     #exclude = ['idfk_Mzstaette', 'avleg','avbeschr', 'rvleg', 'rvbeschr','av_img', 'rv_img']
     #ordering = ("Mzstaette.name",)
     extra = 0
 
-class ObjInline(admin.TabularInline):
+class ObjInline(PublicSiteLinkMixin, admin.TabularInline):
     model = Obj
     fk_name = 'Typ'
     fields = ('Slg', 'invnr', 'durchmesser', 'gewicht', 'stempelstellung', 'rv_beizeichen', 'rv_offizin')
@@ -1049,7 +1056,7 @@ class ObjInline(admin.TabularInline):
 
 
 
-class MuenztypAdmin(ImportExportModelAdmin, CloneModelAdmin,):
+class MuenztypAdmin(PublicSiteLinkMixin, ImportExportModelAdmin, CloneModelAdmin,):
 
     resource_class = MuenztypImport
 
@@ -1437,7 +1444,7 @@ material_von_muenztyp_uebernehmen.short_description = "Material vom Münztyp üb
 material_von_muenztyp_uebernehmen.allowed_permissions = ('change',)
 
 
-class ObjAdmin(ImportExportModelAdmin):
+class ObjAdmin(PublicSiteLinkMixin, ImportExportModelAdmin):
     #form = ObjForm
     # resource_class = ObjResource
     resource_class = ObjImport
@@ -1956,7 +1963,7 @@ class MonatAdmin(admin.ModelAdmin):
     search_fields = ('name',)
 
         #('sammler__idfk_Person', RelatedDropdownFilter),
-class MuenztypObjektAnzeigeAdmin(admin.ModelAdmin):
+class MuenztypObjektAnzeigeAdmin(PublicSiteLinkMixin, admin.ModelAdmin):
     search_fields = ('objekttitel', 'invnr')
     
 
