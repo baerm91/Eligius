@@ -2,12 +2,18 @@
 {% load authority_labels %}
 {% with light=light|default:False %}
 <div class="infinite-item">
-  <div class="coin-preview-card{% if light %} coin-preview-card--light{% endif %}">
+  {% if light %}
+  <a href="{% url 'Objekt' obj.obj_id %}"
+     class="coin-preview-card coin-preview-card--light text-decoration-none"
+     aria-label="{% trans 'Zum Objekt' %}: {{ obj.objekttitel|default:'Unbestimmt'|striptags }} ({{ obj.obj_id }})">
+  {% else %}
+  <div class="coin-preview-card">
     <a
       href="{% url 'Objekt' obj.obj_id %}"
       class="coin-preview-card-link"
       aria-label="{% trans 'Zum Objekt' %}: {{ obj.objekttitel|default:'Unbestimmt'|striptags }}"
     ></a>
+  {% endif %}
 
     {# --- Sammlungsname ---------------------------------------------------- #}
     {% if obj.Slg %}
@@ -82,6 +88,6 @@
       </script>
     {% endif %}
 
-  </div>
+  {% if light %}</a>{% else %}</div>{% endif %}
 </div>
 {% endwith %}
