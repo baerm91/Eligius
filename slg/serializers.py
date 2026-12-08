@@ -131,7 +131,7 @@ class TypSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = Muenztyp
-        fields = ['id', 'muenztyptitel', 'titel', 'dat_verb', 'dat_von', 'dat_bis', 'Metall', 'Nominal', 'workflow']
+        fields = ['id', 'muenztyptitel', 'titel', 'link', 'dat_verb', 'dat_von', 'dat_bis', 'Metall', 'Nominal', 'workflow']
 
 class ObjInventorySerializer(serializers.ModelSerializer):
     Typ = TypSerializer(read_only=True)

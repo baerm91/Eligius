@@ -5,6 +5,7 @@ from rest_framework import routers
 from . import views
 from . import api_views
 from .views.api import assign_citation_group
+from .views.concordance_transfer import concordance_transfer_assign, concordance_transfer_list
 #from .views import MzstaettenRView
 
 router = routers.DefaultRouter()
@@ -32,6 +33,8 @@ urlpatterns = [
     path('objekt/', views.ObjektList.as_view()),
     path('objekte/bulk/', views.objekte_bulk_api, name='api-objekte-bulk'),
     path('objekte/zitatgruppe/', assign_citation_group, name='api-zitatgruppe'),
+    path('konkordanz_uebertrag/', concordance_transfer_list, name='api-konkordanz-uebertrag'),
+    path('konkordanz_uebertrag/zuweisen/', concordance_transfer_assign, name='api-konkordanz-uebertrag-zuweisen'),
     path('objekt/<str:invnr>/personen/', views.ObjektPersonenView.as_view(), name='api-objekt-personen'),
     # API-Route 'objekt/<str:invnr>/' entfernt, da sie mit der Detailseiten-Route 'objekt/<int:id>/' kollidiert
     # Die API-Route ist weiterhin unter /api/objekt/<str:invnr>/ verfügbar

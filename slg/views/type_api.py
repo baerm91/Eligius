@@ -320,6 +320,40 @@ def _duplicate_konkordanz_targets(payload, default_type_id):
     return target_ids
 
 
+# Felder, die beim Duplizieren überschrieben werden können. Concordia fragt sie per GET ab, bevor es
+# Konkordanztypen anlegt, damit ein älterer Server nie still die Datierung des Ausgangstyps kopiert.
+DUPLICATE_OVERRIDES = ("muenztyptitel", "Ref", "RefId", "nummer", "link", "dat_von", "dat_bis", "dat_verb")
+
+
+def _duplicate_dating(payload, source):
+    """Optionale Datierung für die Kopie: (Felder, Fehlertext)."""
+    values = {}
+    for key, label in (("dat_von", "Datierung von"), ("dat_bis", "Datierung bis")):
+        if key not in payload:
+            continue
+        raw = payload.get(key)
+        if raw is None or str(raw).strip() == "":
+            values[key] = None
+            continue
+        try:
+            number = int(str(raw).strip())
+        except (TypeError, ValueError):
+            return {}, f"{label} muss eine ganze Zahl sein"
+        if abs(number) > 3000:
+            return {}, f"{label} liegt außerhalb des gültigen Bereichs"
+        values[key] = number
+    if "dat_verb" in payload:
+        verbal = "" if payload.get("dat_verb") is None else str(payload.get("dat_verb")).strip()
+        if len(verbal) > Muenztyp._meta.get_field("dat_verb").max_length:
+            return {}, "Datierung verbal ist zu lang"
+        values["dat_verb"] = verbal or None
+    start = values.get("dat_von", source.dat_von)
+    end = values.get("dat_bis", source.dat_bis)
+    if start is not None and end is not None and start > end:
+        return {}, "Datierung von liegt nach Datierung bis"
+    return values, None
+
+
 class MuenztypDuplicateView(APIView):
     required_write_permissions = ['slg.add_muenztyp']
     authentication_classes = [
@@ -329,12 +363,18 @@ class MuenztypDuplicateView(APIView):
     ]
     permission_classes = [AuthenticatedReadStaffModelWrite]
 
+    def get(self, request, type_id):
+        return Response({"ok": True, "overrides": list(DUPLICATE_OVERRIDES)})
+
     def post(self, request, type_id):
         source = Muenztyp.objects.filter(pk=type_id).first()
         if not source:
             return Response({"ok": False, "error": "Muenztyp nicht gefunden"}, status=404)
 
         payload = _request_object(request)
+        dating, dating_error = _duplicate_dating(payload, source)
+        if dating_error:
+            return Response({"ok": False, "error": dating_error}, status=400)
         ref_requested = any(key in payload for key in ("Ref", "RefId"))
         ref_obj = _lookup_ref(payload.get("Ref"), payload.get("RefId")) if ref_requested else source.Ref
         if ref_requested and not ref_obj:
@@ -356,6 +396,7 @@ class MuenztypDuplicateView(APIView):
             data["nummer"] = nummer
         if link is not None:
             data["link"] = link
+        data.update(dating)
 
         try:
             with transaction.atomic():
@@ -372,6 +413,7 @@ class MuenztypDuplicateView(APIView):
             "source_type_id": source.pk,
             "created_type_id": duplicate.pk,
             "type": MuenztypFilterSerializer([duplicate], many=True).data[0],
+            "dating": {"dat_von": duplicate.dat_von, "dat_bis": duplicate.dat_bis, "dat_verb": duplicate.dat_verb},
         }, status=201)
 
 
