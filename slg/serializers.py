@@ -327,6 +327,8 @@ class MuenztypFilterSerializer(serializers.ModelSerializer):
     dargestellt_av_eligius = serializers.SerializerMethodField()
     hasStartDate = serializers.IntegerField(source='dat_von', default=None)
     hasEndDate = serializers.IntegerField(source='dat_bis', default=None)
+    # Verbale Datierung: Concordia prüft MIR-14-Typen gegen Woytek (Datierungskontrolle).
+    dat_verb = serializers.CharField(default='')
 
     class Meta:
         model = Muenztyp
@@ -335,7 +337,7 @@ class MuenztypFilterSerializer(serializers.ModelSerializer):
             'obv_legend', 'rev_legend', 'desc_obv', 'desc_rev',
             'av_bildtyp', 'rv_bildtyp',
             'hasDenomination', 'hasMint', 'mintMark', 'officinaMark',
-            'dargestellt_av_eligius', 'hasStartDate', 'hasEndDate',
+            'dargestellt_av_eligius', 'hasStartDate', 'hasEndDate', 'dat_verb',
         ]
 
     def get_hasDenomination(self, obj):

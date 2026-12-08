@@ -36,6 +36,11 @@ def _workflow(row):
     return {'name': row.name, 'reihenfolge': row.reihenfolge} if row else None
 
 
+def _side(legend, description, bildtyp):
+    # Beschreibung steht als Freitext oder im Bildtyp; Concordia zeigt beides zum Vergleich der Typen.
+    return {'legende': legend or '', 'beschreibung': description or '', 'bildtyp': bildtyp.name if bildtyp else ''}
+
+
 def _type_summary(typ):
     return {
         'id': typ.pk,
@@ -43,6 +48,8 @@ def _type_summary(typ):
         'zitat': typ.Ref.abk if typ.Ref_id else '',
         'nummer': typ.nummer or '',
         'workflow': _workflow(typ.workflow),
+        'av': _side(typ.avleg, typ.avbeschr, typ.av_bildtyp),
+        'rv': _side(typ.rvleg, typ.rvbeschr, typ.rv_bildtyp),
     }
 
 
@@ -70,8 +77,9 @@ def concordance_transfer_list(request):
             'controlled': bool(obj.workflow and obj.workflow.reihenfolge == CONTROLLED),
             'typ_unsicher': bool(obj.Typ_unsicher),
         })
-    types = (Muenztyp.objects.filter(pk__in=by_type).select_related('Ref', 'workflow')
-             .prefetch_related('Konkordanz__Ref', 'Konkordanz__workflow'))
+    types = (Muenztyp.objects.filter(pk__in=by_type).select_related('Ref', 'workflow', 'av_bildtyp', 'rv_bildtyp')
+             .prefetch_related('Konkordanz__Ref', 'Konkordanz__workflow', 'Konkordanz__av_bildtyp',
+                               'Konkordanz__rv_bildtyp'))
     result = []
     for typ in types:
         item = _type_summary(typ)

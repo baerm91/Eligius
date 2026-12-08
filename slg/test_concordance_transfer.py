@@ -33,6 +33,8 @@ class ConcordanceTransferTests(TestCase):
         self.assertEqual([k['id'] for k in typ['konkordanzen']], [self.target.pk])
         self.assertEqual(typ['konkordanzen'][0]['zitat'], 'RIC II.1')
         self.assertEqual({o['inv']: o['controlled'] for o in typ['objekte']}, {'E-2': False, 'E-3': True})
+        self.assertEqual(set(typ['av']), {'legende', 'beschreibung', 'bildtyp'})
+        self.assertEqual(typ['konkordanzen'][0]['rv'], {'legende': '', 'beschreibung': '', 'bildtyp': ''})
         refs = self.client.get('/api/konkordanz_uebertrag/').data['zitate']
         self.assertIn({'zitat': 'RIC II', 'objekte': 2}, refs)
 
@@ -68,3 +70,20 @@ class ConcordanceTransferTests(TestCase):
             'source_type': self.typ.pk, 'target_type': self.target.pk,
             'members': [{'id': self.obj.pk, 'inv': 'falsch'}]}, format='json')
         self.assertEqual(response.data, {'assigned': 0, 'skipped': 1})
+
+    def test_types_carry_legends_and_descriptions_of_both_sides(self):
+        from slg.models import AvBildtyp
+        self.typ.avleg, self.typ.avbeschr = 'IMP CAES DOMIT AVG', ''
+        self.typ.av_bildtyp = AvBildtyp.objects.create(name='Kopf mit Lorbeerkranz n. r.')
+        self.typ.rvbeschr = 'Minerva steht n. r.'
+        self.typ.save()
+        self.target.avbeschr, self.target.rvleg = 'Büste mit Lorbeerkranz n. r.', 'IMP XXII COS XVI'
+        self.target.save()
+        with self.assertNumQueries(4):  # Bildtypen werden mitgeladen, keine Einzelabfragen je Typ
+            data = self.client.get('/api/konkordanz_uebertrag/', {'zitat': 'RIC II'}).data
+        [typ] = data['typen']
+        self.assertEqual(typ['av'], {'legende': 'IMP CAES DOMIT AVG', 'beschreibung': '', 'bildtyp': 'Kopf mit Lorbeerkranz n. r.'})
+        self.assertEqual(typ['rv']['beschreibung'], 'Minerva steht n. r.')
+        target = typ['konkordanzen'][0]
+        self.assertEqual(target['av']['beschreibung'], 'Büste mit Lorbeerkranz n. r.')
+        self.assertEqual(target['rv']['legende'], 'IMP XXII COS XVI')

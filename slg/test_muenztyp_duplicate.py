@@ -36,6 +36,7 @@ class MuenztypDuplicateDatingTests(Fixtures, TestCase):
         response = self.duplicate(dat_von='100', dat_bis=102, dat_verb='ca. 100-102 n. Chr.')
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(response.json()['dating'], {'dat_von': 100, 'dat_bis': 102, 'dat_verb': 'ca. 100-102 n. Chr.'})
+        self.assertEqual(response.json()['type']['dat_verb'], 'ca. 100-102 n. Chr.')  # auch im Typenfilter
         copy = Muenztyp.objects.get(pk=response.json()['created_type_id'])
         self.assertEqual((copy.muenztyptitel, copy.Ref_id, copy.nummer, copy.link), ('MIR 14, 56a', self.mir.pk, '56a', ''))
         self.assertEqual((copy.dat_von, copy.dat_bis, copy.dat_verb), (100, 102, 'ca. 100-102 n. Chr.'))
@@ -66,3 +67,4 @@ class MuenztypDuplicateDatingTests(Fixtures, TestCase):
     def test_write_needs_permission(self):
         self.client.force_login(self.reader)
         self.assertEqual(self.duplicate(dat_von=100).status_code, 403)
+
