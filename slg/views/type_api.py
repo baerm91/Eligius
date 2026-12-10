@@ -417,6 +417,75 @@ class MuenztypDuplicateView(APIView):
         }, status=201)
 
 
+DATING_FIELDS = ("dat_von", "dat_bis", "dat_verb")
+
+
+def _dating_of(typ):
+    return {"dat_von": typ.dat_von, "dat_bis": typ.dat_bis, "dat_verb": typ.dat_verb}
+
+
+def _same_verbal(left, right):
+    return (left or "").strip() == (right or "").strip()
+
+
+class MuenztypDatingView(APIView):
+    """Datierung (von, bis, verbal) eines bestehenden Münztyps setzen, z. B. aus der MIR-Datierungskontrolle.
+
+    GET: aktuelle Datierung und die unterstützten Felder (Fähigkeitsprüfung für Concordia).
+    POST: {"dat_von", "dat_bis", "dat_verb", "erwartet": {…}} – alle drei Felder sind nötig. „erwartet“ ist die
+    Datierung, die der Aufrufer gesehen hat; weicht Eligius inzwischen ab, wird nichts geändert (409).
+    Geschrieben wird über die Editor-Logik (Konfliktprüfung, Admin-Protokoll, MTOA-Abgleich)."""
+    required_write_permissions = ['slg.change_muenztyp']
+    authentication_classes = [
+        QueryParamTokenAuthentication,
+        SessionAuthentication,
+        TokenAuthentication,
+    ]
+    permission_classes = [AuthenticatedReadStaffModelWrite]
+
+    def get(self, request, type_id):
+        typ = Muenztyp.objects.filter(pk=type_id).first()
+        if not typ:
+            return Response({"ok": False, "error": "Muenztyp nicht gefunden"}, status=404)
+        return Response({"ok": True, "fields": list(DATING_FIELDS), "dating": _dating_of(typ)})
+
+    def post(self, request, type_id):
+        from ..services import editor_api
+
+        payload = _request_object(request)
+        if any(key not in payload for key in DATING_FIELDS):
+            return Response({"ok": False, "error": "dat_von, dat_bis und dat_verb werden benötigt"}, status=400)
+        try:
+            # Sperre: zwischen Vergleich mit „erwartet“ und Schreiben darf niemand dazwischen ändern.
+            with transaction.atomic():
+                typ = Muenztyp.objects.select_for_update().filter(pk=type_id).first()
+                if not typ:
+                    return Response({"ok": False, "error": "Muenztyp nicht gefunden"}, status=404)
+                dating, dating_error = _duplicate_dating(payload, typ)
+                if dating_error:
+                    return Response({"ok": False, "error": dating_error}, status=400)
+                current = _dating_of(typ)
+                expected = payload.get("erwartet")
+                if isinstance(expected, dict):
+                    seen, seen_error = _duplicate_dating({key: expected.get(key) for key in DATING_FIELDS}, typ)
+                    if seen_error or seen["dat_von"] != current["dat_von"] or seen["dat_bis"] != current["dat_bis"] \
+                            or not _same_verbal(seen["dat_verb"], current["dat_verb"]):
+                        return Response({"ok": False, "error": "Die Datierung wurde in Eligius inzwischen geändert",
+                                         "dating": current}, status=409)
+                changes = {key: value for key, value in dating.items() if value != current[key]}
+                if not changes:
+                    return Response({"ok": True, "changed": [], "dating": current})
+                preview = editor_api.preview(request.user.pk, 'update_coin_type', [typ.pk], changes)
+                editor_api.apply(request.user.pk, 'update_coin_type', preview['preview_token'], confirmed=True,
+                                 source='concordia_mir_datierung')
+        except ValueError as exc:
+            status = 409 if str(exc).startswith("Konflikt") else 400
+            return Response({"ok": False, "error": str(exc)}, status=status)
+        typ.refresh_from_db()
+        return Response({"ok": True, "changed": sorted(changes), "dating": _dating_of(typ),
+                         "object_count": (preview.get("impact") or {}).get("object_count")})
+
+
 def _safe_int(value):
     clean = _clean_concordia_value(value)
     if clean is None:

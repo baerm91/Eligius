@@ -25,6 +25,7 @@ urlpatterns = [
     path('muenztyp/konkordanz/', views.muenztyp_konkordanz_create),
     path('muenztyp/<int:type_id>/konkordanz/', views.muenztyp_konkordanz_create),
     path('muenztyp/<int:type_id>/duplicate/', views.MuenztypDuplicateView.as_view()),
+    path('muenztyp/<int:type_id>/datierung/', views.MuenztypDatingView.as_view()),
     path('muenztyp_from_concordia/', views.ConcordiaMuenztypCreateView.as_view()),
     path('muenztyp_filter/', views.MuenztypFilterView.as_view()),
     path('konkordanzen_bulk/', views.konkordanzen_bulk),

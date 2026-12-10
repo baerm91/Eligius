@@ -181,7 +181,7 @@ def preview(user_id, action, ids, changes):
     return data
 
 
-def apply(user_id, action, preview_token, confirmed=False):
+def apply(user_id, action, preview_token, confirmed=False, source='editor_mcp'):
     if confirmed is not True:
         raise ValueError('Vorschau muss vor Apply ausdrücklich bestätigt werden (confirmed=true).')
     try:
@@ -207,7 +207,7 @@ def apply(user_id, action, preview_token, confirmed=False):
             LogEntry.objects.create(user_id=user_id, content_type=content_type,
                 object_id=str(row.pk), object_repr=f'{model.__name__} {row.pk}', action_flag=CHANGE,
                 change_message=json.dumps([{'changed': {'fields': list(current['changes'])},
-                    'source': 'editor_mcp', 'action': action, 'old': entry['old'], 'new': entry['new']}],
+                    'source': source, 'action': action, 'old': entry['old'], 'new': entry['new']}],
                     ensure_ascii=False))
         from slg.mtoa_sync import sync_objs_to_mtoa
         # Bei Münztypen wie sync_muenztyp_on_save: alle Objekte der Typen und

@@ -127,6 +127,7 @@ from .tools import (
 from .type_api import (
     ConcordiaMuenztypCreateView,
     MuenztypDuplicateView,
+    MuenztypDatingView,
     MuenztypFilterView,
     MuenztypListCreate,
     _add_concordia_person,
