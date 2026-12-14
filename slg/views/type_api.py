@@ -32,6 +32,7 @@ from ..models import (
     RvBeizeichen,
     RvBildtyp,
     Typ_Ref,
+    Workflow,
 )
 from ..permissions import AuthenticatedReadStaffModelWrite, staff_with_perms
 from ..serializers import MuenztypFilterSerializer, MuenztypSerializer
@@ -585,6 +586,54 @@ class ConcordiaMuenztypCreateView(APIView):
             "unresolved": unresolved,
         }, status=201)
 
+def _review_detail(typ, lock=False):
+    from ..services import editor_api
+
+    relations = Mztyp_Person.objects.filter(Mztyp=typ).order_by('pk')
+    if lock:
+        relations = relations.select_for_update()
+    people = list(relations.values_list('idfk_PersonFunktion_id', 'appears_on_rev',
+                                        'idfk_Person_id', 'idfk_Person__name'))
+    # Same role IDs as Muenztyp.save and Obj's obverse/reverse person properties.
+    def names(role, reverse=None):
+        return ', '.join(dict.fromkeys(name for fn, rev, _, name in people
+                                      if fn == role and (reverse is None or rev == reverse)))
+
+    detail = dict(MuenztypFilterSerializer(typ).data)
+    detail.update(titel=typ.titel, muenzherr=names(1), dargestellt_av_eligius=names(2, False),
+                  dargestellt_rv_eligius=names(2, True), workflow=typ.workflow.name if typ.workflow_id else None)
+    detail['review_version'] = editor_api.digest([editor_api.row_state(typ), people, detail])
+    return detail
+
+
+@api_view(['POST'])
+@authentication_classes([QueryParamTokenAuthentication, SessionAuthentication, TokenAuthentication])
+@permission_classes([staff_with_perms('slg.change_muenztyp')])
+def mark_type_reviewed(request, type_id):
+    from ..services import editor_api
+
+    version = _request_object(request).get('review_version')
+    if not version:
+        return Response({'error': 'Prüfstand fehlt.'}, status=400)
+    try:
+        with transaction.atomic():
+            typ = Muenztyp.objects.select_for_update().filter(pk=type_id).first()
+            if not typ:
+                return Response({'error': 'Münztyp nicht gefunden.'}, status=404)
+            targets = list(Workflow.objects.filter(name__iexact='kontrolliert')[:2])
+            if len(targets) != 1:
+                return Response({'error': 'Workflow „kontrolliert“ fehlt oder ist mehrdeutig.'}, status=409)
+            if typ.workflow_id == targets[0].pk or version != _review_detail(typ, lock=True)['review_version']:
+                return Response({'error': 'Münztyp inzwischen geändert. Bitte neu laden und prüfen.'}, status=409)
+            action = 'set_coin_type_workflow_status'
+            preview = editor_api.preview(request.user.pk, action, [typ.pk], {'workflow': targets[0].pk})
+            editor_api.apply(request.user.pk, action, preview['preview_token'], confirmed=True,
+                             source='concordia_typenkontrolle')
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=409)
+    return Response({'ok': True, 'id': type_id, 'workflow': targets[0].name})
+
+
 class MuenztypFilterView(APIView):
     """Return Muenztypen in Concordia type_filter format with rich filtering."""
     authentication_classes = [
@@ -610,7 +659,8 @@ class MuenztypFilterView(APIView):
                 return Response({'review': review, 'types': list(rows)})
             if not re.fullmatch(r'[1-9][0-9]{0,17}', review):
                 return Response({'error': 'Invalid review ID'}, status=400)
-            qs = qs.filter(pk=int(review))
+            typ = qs.select_related('workflow').filter(pk=int(review)).first()
+            return Response({'review': review, 'types': [_review_detail(typ)] if typ else []})
 
         # --- text search across title, citation and represented person ---
         q = (request.query_params.get('q') or '').strip()
@@ -729,8 +779,6 @@ class MuenztypFilterView(APIView):
             results.append(obj)
 
         serializer = MuenztypFilterSerializer(results, many=True)
-        if review:
-            return Response({'review': review, 'types': serializer.data})
         return Response({
             'ok': True,
             'total': total,
