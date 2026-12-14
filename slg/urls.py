@@ -5,7 +5,7 @@ from rest_framework import routers
 from . import views
 from . import api_views
 from .views.api import assign_citation_group
-from .views.type_api import mark_type_reviewed
+from .views.type_api import apply_review_title, mark_type_reviewed
 from .views.concordance_transfer import concordance_transfer_assign, concordance_transfer_list
 #from .views import MzstaettenRView
 
@@ -28,6 +28,7 @@ urlpatterns = [
     path('muenztyp/<int:type_id>/duplicate/', views.MuenztypDuplicateView.as_view()),
     path('muenztyp/<int:type_id>/datierung/', views.MuenztypDatingView.as_view()),
     path('muenztyp/<int:type_id>/kontrolliert/', mark_type_reviewed),
+    path('muenztyp/<int:type_id>/titel/', apply_review_title),
     path('muenztyp_from_concordia/', views.ConcordiaMuenztypCreateView.as_view()),
     path('muenztyp_filter/', views.MuenztypFilterView.as_view()),
     path('konkordanzen_bulk/', views.konkordanzen_bulk),

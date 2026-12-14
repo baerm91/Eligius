@@ -594,17 +594,72 @@ def _review_detail(typ, lock=False):
     if lock:
         relations = relations.select_for_update()
     people = list(relations.values_list('idfk_PersonFunktion_id', 'appears_on_rev',
-                                        'idfk_Person_id', 'idfk_Person__name'))
+                                        'idfk_Person_id', 'idfk_Person__name', 'idfk_Person__name_nom_id'))
     # Same role IDs as Muenztyp.save and Obj's obverse/reverse person properties.
     def names(role, reverse=None):
-        return ', '.join(dict.fromkeys(name for fn, rev, _, name in people
+        return ', '.join(dict.fromkeys(name for fn, rev, _, name, _ in people
                                       if fn == role and (reverse is None or rev == reverse)))
 
     detail = dict(MuenztypFilterSerializer(typ).data)
+    detail['rulers'] = [{'id': pk, 'nomisma': (uri or '').rstrip('/').split('/')[-1], 'reverse': rev}
+                        for fn, rev, pk, _, uri in people if fn == 1]
     detail.update(titel=typ.titel, muenzherr=names(1), dargestellt_av_eligius=names(2, False),
                   dargestellt_rv_eligius=names(2, True), workflow=typ.workflow.name if typ.workflow_id else None)
     detail['review_version'] = editor_api.digest([editor_api.row_state(typ), people, detail])
     return detail
+
+
+@api_view(['POST'])
+@authentication_classes([QueryParamTokenAuthentication, SessionAuthentication, TokenAuthentication])
+@permission_classes([staff_with_perms('slg.change_muenztyp')])
+def apply_review_title(request, type_id):
+    from ..services import editor_api, editor_persons
+
+    data = _request_object(request)
+    key, title = data.get('ruler_key'), data.get('titel')
+    if (not isinstance(key, str) or not re.fullmatch(r'[a-z0-9_-]{1,100}', key)
+            or not isinstance(title, str) or not title.strip() or len(title) > 200
+            or not data.get('review_version')):
+        return Response({'error': 'Titel, Nomisma-ID und Prüfstand erforderlich.'}, status=400)
+    source = 'concordia_typenkontrolle'
+    try:
+        with transaction.atomic():
+            typ = Muenztyp.objects.select_for_update().filter(pk=type_id).first()
+            if not typ:
+                return Response({'error': 'Münztyp nicht gefunden.'}, status=404)
+            current = _review_detail(typ, lock=True)
+            if ((current['workflow'] or '').casefold() == 'kontrolliert'
+                    or current['review_version'] != data['review_version']):
+                raise ValueError('Münztyp inzwischen geändert. Bitte neu laden und prüfen.')
+            rulers = current['rulers']
+            if len(rulers) > 1:
+                raise ValueError('Mehrere Münzherrenzuordnungen. Bitte direkt in Eligius prüfen.')
+            ids = _nomisma_candidates(key)
+            matches = list(Person.objects.select_for_update().filter(
+                name_nom_id__in=ids + [value + '/' for value in ids])[:2])
+            if len(matches) != 1:
+                raise ValueError('Nomisma-ID des Münzherrn fehlt in Eligius oder ist mehrdeutig.')
+            person = matches[0]
+            if title != person.name and not (title.startswith(person.name + ' für ')
+                                             and title[len(person.name + ' für '):].strip()):
+                raise ValueError('Vorschlag und Münzherr in Eligius stimmen nicht überein.')
+            if not rulers or rulers[0]['id'] != person.pk:
+                side = 'rv' if rulers and rulers[0]['reverse'] else 'av'
+                plan = editor_persons.preview_coin_type_ruler(
+                    request.user.pk, [typ.pk], person.pk, side, 'replace' if rulers else 'add')
+                editor_persons.assign_coin_type_ruler(request.user.pk, plan['preview_token'],
+                                                      confirmed=True, source=source)
+            if typ.titel != title:
+                plan = editor_api.preview(request.user.pk, 'update_coin_type', [typ.pk], {'titel': title})
+                editor_api.apply(request.user.pk, 'update_coin_type', plan['preview_token'],
+                                 confirmed=True, source=source)
+            typ.refresh_from_db()
+            detail = _review_detail(typ)
+            if detail['titel'] != title or [r['id'] for r in detail['rulers']] != [person.pk]:
+                raise ValueError('Titel und Münzherr konnten nicht gemeinsam gespeichert werden.')
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=409)
+    return Response({'ok': True, 'id': type_id, 'type': detail})
 
 
 @api_view(['POST'])

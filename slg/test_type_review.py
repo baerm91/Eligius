@@ -1,9 +1,66 @@
+from unittest.mock import patch
+
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
 from .models import Muenztyp, Mztyp_Person, Obj, Person, Slg
 from .test_bugfix_regressions import Fixtures
+
+
+class ReviewTitleTests(Fixtures, TestCase):
+    def setUp(self):
+        self.base_data()
+        self.api = APIClient()
+        self.api.force_authenticate(User.objects.create(username="editor", is_staff=True, is_superuser=True))
+        self.coin = Muenztyp.objects.create(muenztyptitel="RIC VIII Siscia 304", titel="Magnentius für Constantius II.")
+        self.old = Person.objects.create(name="Magnentius")
+        self.new = Person.objects.create(name="Constantius II.", name_nom_id="http://nomisma.org/id/constantius_ii")
+        self.relations = Mztyp_Person.objects.filter(Mztyp=self.coin)
+        for person, role, rev in [(self.old, self.ruler_fn, False), (self.new, self.depicted_fn, False),
+                                  (self.old, self.depicted_fn, True)]:
+            Mztyp_Person.objects.create(Mztyp=self.coin, idfk_Person=person, idfk_PersonFunktion=role, appears_on_rev=rev)
+        self.url = f"/api/muenztyp/{self.coin.pk}/titel/"
+        self.data = {"review_version": self.detail()["review_version"], "titel": self.new.name,
+                     "ruler_key": "constantius_ii"}
+
+    def detail(self):
+        return self.api.get("/api/muenztyp_filter/", {"review": self.coin.pk}).json()["types"][0]
+
+    def test_title_and_ruler_change_together(self):
+        result = self.api.post(self.url, self.data, format="json")
+        self.assertEqual(result.status_code, 200, result.content)
+        row = self.detail()
+        self.assertEqual(result.json()["type"], row)
+        self.assertEqual((row["titel"], row["muenzherr"]), (self.new.name, self.new.name))
+        self.assertEqual((row["dargestellt_av_eligius"], row["dargestellt_rv_eligius"]), (self.new.name, self.old.name))
+        self.assertEqual(row["prefLabel"], "RIC VIII Siscia 304")
+        self.assertEqual(row["workflow"], self.draft.name)
+        self.assertEqual(LogEntry.objects.filter(change_message__contains="concordia_typenkontrolle").count(), 2)
+        self.assertEqual(self.api.post(self.url, self.data, format="json").status_code, 409)
+
+    def test_failed_title_rolls_back_person_and_log(self):
+        before = self.detail()
+        with patch("slg.services.editor_api.apply", side_effect=ValueError("Konflikt")):
+            self.assertEqual(self.api.post(self.url, self.data, format="json").status_code, 409)
+        self.assertEqual(self.detail(), before)
+        self.assertFalse(LogEntry.objects.exists())
+
+    def test_ambiguous_or_inconsistent_proposal(self):
+        before = self.detail()
+        for changes in [{"titel":"Magnentius"}, {"ruler_key":"unknown"}]:
+            self.assertEqual(self.api.post(self.url, {**self.data, **changes}, format="json").status_code, 409)
+        Person.objects.create(name=self.new.name, name_nom_id="constantius_ii")
+        self.assertEqual(self.api.post(self.url, self.data, format="json").status_code, 409)
+        self.assertEqual(self.detail(), before)
+
+    def test_missing_ruler_and_existing_title(self):
+        self.relations.filter(idfk_PersonFunktion=self.ruler_fn).delete()
+        Muenztyp.objects.filter(pk=self.coin.pk).update(titel=self.new.name)
+        self.data["review_version"] = self.detail()["review_version"]
+        self.assertEqual(self.api.post(self.url, self.data, format="json").status_code, 200)
+        self.assertEqual(self.detail()["muenzherr"], self.new.name)
 
 
 class TypeReviewTests(Fixtures, TestCase):

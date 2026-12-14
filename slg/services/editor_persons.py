@@ -120,11 +120,11 @@ def assign_depicted_person(user_id, preview_token, confirmed=False):
     return _apply(user_id, preview_token, confirmed, ACTION)
 
 
-def assign_coin_type_ruler(user_id, preview_token, confirmed=False):
-    return _apply(user_id, preview_token, confirmed, RULER_ACTION)
+def assign_coin_type_ruler(user_id, preview_token, confirmed=False, *, source='editor_mcp'):
+    return _apply(user_id, preview_token, confirmed, RULER_ACTION, source=source)
 
 
-def _apply(user_id, preview_token, confirmed, action):
+def _apply(user_id, preview_token, confirmed, action, *, source='editor_mcp'):
     if confirmed is not True:
         raise ValueError('Vorschau muss ausdrücklich bestätigt werden (confirmed=true).')
     try:
@@ -159,7 +159,7 @@ def _apply(user_id, preview_token, confirmed, action):
                 LogEntry.objects.create(user_id=user_id, content_type=content_type,
                     object_id=str(row.pk), object_repr=f'Muenztyp {row.pk}', action_flag=CHANGE,
                     change_message=json.dumps([{'changed': {'fields': ['Mztyp_Person']},
-                        'source': 'editor_mcp', 'action': action, 'mode': current['mode'], 'model': 'Mztyp_Person',
+                        'source': source, 'action': action, 'mode': current['mode'], 'model': 'Mztyp_Person',
                         'person': current['person']['name'], 'function': current['function'],
                         'old': entry['old'], 'new': entry['new']}], ensure_ascii=False))
             from slg.mtoa_sync import sync_objs_to_mtoa
