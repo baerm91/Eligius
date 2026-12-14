@@ -601,6 +601,17 @@ class MuenztypFilterView(APIView):
             'rv_beizeichen', 'rv_offizin_symbol',
         )
 
+        review = request.query_params.get('review')
+        if review:
+            qs = qs.exclude(workflow__name__iexact='kontrolliert')
+            if review == 'index':
+                # All titles, including types without objects or workflow. No detail limit.
+                rows = qs.order_by('pk').values('id', 'muenztyptitel', 'titel', 'workflow__name')
+                return Response({'review': review, 'types': list(rows)})
+            if not re.fullmatch(r'[1-9][0-9]{0,17}', review):
+                return Response({'error': 'Invalid review ID'}, status=400)
+            qs = qs.filter(pk=int(review))
+
         # --- text search across title, citation and represented person ---
         q = (request.query_params.get('q') or '').strip()
         if q:
@@ -718,6 +729,8 @@ class MuenztypFilterView(APIView):
             results.append(obj)
 
         serializer = MuenztypFilterSerializer(results, many=True)
+        if review:
+            return Response({'review': review, 'types': serializer.data})
         return Response({
             'ok': True,
             'total': total,
