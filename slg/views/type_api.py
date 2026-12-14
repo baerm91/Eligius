@@ -613,7 +613,7 @@ def _review_detail(typ, lock=False):
 @authentication_classes([QueryParamTokenAuthentication, SessionAuthentication, TokenAuthentication])
 @permission_classes([staff_with_perms('slg.change_muenztyp')])
 def apply_review_description(request, type_id):
-    """Fill one empty side with an explicitly chosen existing type or free description."""
+    """Fill an empty side or link its existing verbatim description to a matching image type."""
     from ..services import editor_api
 
     data = _request_object(request)
@@ -630,9 +630,11 @@ def apply_review_description(request, type_id):
             if not typ:
                 return Response({'error': 'Münztyp nicht gefunden.'}, status=404)
             current = _review_detail(typ, lock=True)
+            existing = (getattr(typ, description) or '').strip()
             if ((current['workflow'] or '').casefold() == 'kontrolliert'
                     or current['review_version'] != data['review_version']
-                    or getattr(typ, picture + '_id') or (getattr(typ, description) or '').strip()):
+                    or getattr(typ, picture + '_id')
+                    or (existing and (pk is None or existing != text.strip()))):
                 raise ValueError('Münztyp geändert oder Seite bereits beschrieben. Bitte neu laden.')
             if pk is not None:
                 item = model.objects.select_for_update().filter(pk=pk).first()

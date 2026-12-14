@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import AvBildtyp, Muenztyp, Mztyp_Person, Obj, Person, Slg
+from .models import AvBildtyp, Muenztyp, Mztyp_Person, Obj, Person, RvBildtyp, Slg
 from .test_bugfix_regressions import Fixtures
 
 
@@ -27,6 +27,24 @@ class ReviewTitleTests(Fixtures, TestCase):
 
     def detail(self):
         return self.api.get("/api/muenztyp_filter/", {"review": self.coin.pk}).json()["types"][0]
+
+    def test_link_matching_description_keeps_text_and_rejects_other_labels(self):
+        url = f"/api/muenztyp/{self.coin.pk}/beschreibung/"
+        for side, model, text in [('av', AvBildtyp, 'Drapierte Büste mit Lorbeerkranz und Horn n. r.'),
+                                  ('rv', RvBildtyp, 'Vesta steht n. l.')]:
+            item = model.objects.create(name=text)
+            other = model.objects.create(name='Anderer Bildtyp')
+            Muenztyp.objects.filter(pk=self.coin.pk).update(**{side + 'beschr': text})
+            data = {'review_version': self.detail()['review_version'], 'side': side, 'description': text}
+            for wrong in [data, {**data, 'bildtyp_id': other.pk},
+                          {**data, 'bildtyp_id': other.pk, 'description': other.name}]:
+                self.assertEqual(self.api.post(url, wrong, format='json').status_code, 409)
+            result = self.api.post(url, {**data, 'bildtyp_id': item.pk}, format='json')
+            self.assertEqual(result.status_code, 200, result.content)
+            self.coin.refresh_from_db()
+            self.assertEqual(getattr(self.coin, side + '_bildtyp_id'), item.pk)
+            self.assertEqual(getattr(self.coin, side + 'beschr'), text)
+            self.assertEqual(self.coin.workflow, self.draft)
 
     def test_fill_only_empty_side_and_reject_stale_or_wrong_id(self):
         av = AvBildtyp.objects.create(name="Drapierte Büste n. r.")
