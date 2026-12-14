@@ -2,11 +2,28 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import Muenztyp, Mztyp_Person, Person
+from .models import Muenztyp, Mztyp_Person, Obj, Person, Slg
 from .test_bugfix_regressions import Fixtures
 
 
 class TypeReviewTests(Fixtures, TestCase):
+    def test_collection_filter_uses_direct_assignments_across_object_workflows(self):
+        self.base_data()
+        collection = Slg.objects.create(name="Landessammlungen Niederösterreich")
+        shared = Muenztyp.objects.create(muenztyptitel="Shared")
+        other = Muenztyp.objects.create(muenztyptitel="Other")
+        other.Konkordanz.add(shared)
+        Obj.objects.create(invnr="A1", Slg=collection, Typ=shared, workflow=self.draft)
+        Obj.objects.create(invnr="A2", Slg=collection, Typ=shared, workflow=self.controlled)
+        Obj.objects.create(invnr="B1", Slg=self.slg, Typ=shared)
+        Obj.objects.create(invnr="CAR-N-2", Slg=self.slg, Typ=other)
+        Obj.objects.create(invnr="A3", Slg=collection, Typ=self.typ)
+        api = APIClient()
+        api.force_authenticate(User.objects.create(username="reader"))
+        rows = api.get("/api/muenztyp_filter/", {"review": "index"}).json()["types"]
+        self.assertEqual([(r["id"], r["landessammlungen_noe"]) for r in rows],
+                         [(shared.pk, True), (other.pk, False)])
+
     def test_control_requires_permission_and_current_review(self):
         self.base_data()
         typ = Muenztyp.objects.create(muenztyptitel="RIC 11", workflow=None)
