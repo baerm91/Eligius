@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import Muenztyp, Mztyp_Person, Obj, Person, Slg
+from .models import AvBildtyp, Muenztyp, Mztyp_Person, Obj, Person, Slg
 from .test_bugfix_regressions import Fixtures
 
 
@@ -27,6 +27,27 @@ class ReviewTitleTests(Fixtures, TestCase):
 
     def detail(self):
         return self.api.get("/api/muenztyp_filter/", {"review": self.coin.pk}).json()["types"][0]
+
+    def test_fill_only_empty_side_and_reject_stale_or_wrong_id(self):
+        av = AvBildtyp.objects.create(name="Drapierte Büste n. r.")
+        url = f"/api/muenztyp/{self.coin.pk}/beschreibung/"
+        data = {"review_version": self.data["review_version"], "side": "av",
+                "description": av.name, "bildtyp_id": av.pk}
+        self.assertEqual(self.api.post(url, {**data, "description": "Andere Büste"}, format="json").status_code, 409)
+        result = self.api.post(url, data, format="json")
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result.json()["type"]["av_bildtyp"]["id"], av.pk)
+        rv = {"review_version": data["review_version"], "side": "rv", "description": "Vesta steht n. l."}
+        self.assertEqual(self.api.post(url, rv, format="json").status_code, 409)
+        rv["review_version"] = self.detail()["review_version"]
+        self.assertEqual(self.api.post(url, rv, format="json").status_code, 200)
+        for side in ("av", "rv"):
+            change = {"review_version": self.detail()["review_version"], "side": side, "description": "Ersatz"}
+            self.assertEqual(self.api.post(url, change, format="json").status_code, 409)
+        self.coin.refresh_from_db()
+        self.assertEqual(self.coin.av_bildtyp_id, av.pk)
+        self.assertEqual(self.coin.rvbeschr, rv["description"])
+        self.assertEqual(self.coin.workflow, self.draft)
 
     def test_title_and_ruler_change_together(self):
         result = self.api.post(self.url, self.data, format="json")

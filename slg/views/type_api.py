@@ -612,6 +612,48 @@ def _review_detail(typ, lock=False):
 @api_view(['POST'])
 @authentication_classes([QueryParamTokenAuthentication, SessionAuthentication, TokenAuthentication])
 @permission_classes([staff_with_perms('slg.change_muenztyp')])
+def apply_review_description(request, type_id):
+    """Fill one empty side with an explicitly chosen existing type or free description."""
+    from ..services import editor_api
+
+    data = _request_object(request)
+    side, text, pk = data.get('side'), data.get('description'), data.get('bildtyp_id')
+    if (side not in ('av', 'rv') or not isinstance(text, str) or not text.strip()
+            or len(text) > 2000 or not data.get('review_version')
+            or (pk is not None and (type(pk) is not int or not 0 < pk < 2**63))):
+        return Response({'error': 'Seite, Beschreibung und Prüfstand erforderlich.'}, status=400)
+    model = AvBildtyp if side == 'av' else RvBildtyp
+    picture, description = side + '_bildtyp', side + 'beschr'
+    try:
+        with transaction.atomic():
+            typ = Muenztyp.objects.select_for_update().filter(pk=type_id).first()
+            if not typ:
+                return Response({'error': 'Münztyp nicht gefunden.'}, status=404)
+            current = _review_detail(typ, lock=True)
+            if ((current['workflow'] or '').casefold() == 'kontrolliert'
+                    or current['review_version'] != data['review_version']
+                    or getattr(typ, picture + '_id') or (getattr(typ, description) or '').strip()):
+                raise ValueError('Münztyp geändert oder Seite bereits beschrieben. Bitte neu laden.')
+            if pk is not None:
+                item = model.objects.select_for_update().filter(pk=pk).first()
+                if not item or item.name.strip() != text.strip():
+                    raise ValueError('Bildtyp und Bezeichnung stimmen nicht mehr überein.')
+                changes = {picture: pk}
+            else:
+                changes = {description: text.strip()}
+            plan = editor_api.preview(request.user.pk, 'update_coin_type', [typ.pk], changes)
+            editor_api.apply(request.user.pk, 'update_coin_type', plan['preview_token'],
+                             confirmed=True, source='concordia_typenkontrolle')
+            typ.refresh_from_db()
+            detail = _review_detail(typ)
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=409)
+    return Response({'ok': True, 'id': type_id, 'type': detail})
+
+
+@api_view(['POST'])
+@authentication_classes([QueryParamTokenAuthentication, SessionAuthentication, TokenAuthentication])
+@permission_classes([staff_with_perms('slg.change_muenztyp')])
 def apply_review_title(request, type_id):
     from ..services import editor_api, editor_persons
 
