@@ -3,7 +3,7 @@
 import re
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, Max, Min, OuterRef, Q
+from django.db.models import Count, Max, Min, Q
 from django.http import JsonResponse
 from rest_framework import generics
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
@@ -25,7 +25,6 @@ from ..models import (
     Mztyp_Person,
     Mztyp_Schlagwort,
     Nominal,
-    Obj,
     OffizinSymbol,
     Person,
     PersonFunktion,
@@ -756,11 +755,13 @@ class MuenztypFilterView(APIView):
             if review == 'index':
                 # All titles, including types without objects or workflow. No detail limit.
                 # Direct type assignments only. A shared type still has one review row.
-                collection_objects = Obj.objects.filter(
-                    Typ_id=OuterRef('pk'), Slg__name='Landessammlungen Niederösterreich')
-                rows = qs.order_by('pk').values('id', 'muenztyptitel', 'titel', 'workflow__name',
-                                               landessammlungen_noe=Exists(collection_objects))
-                return Response({'review': review, 'types': list(rows)})
+                rows = list(qs.order_by('pk').values('id', 'muenztyptitel', 'titel', 'workflow__name').annotate(
+                    object_count=Count('objekte'),
+                    noe_object_count=Count('objekte', filter=Q(objekte__Slg__name='Landessammlungen Niederösterreich')),
+                ))
+                for row in rows:
+                    row['landessammlungen_noe'] = row['noe_object_count'] > 0
+                return Response({'review': review, 'types': rows})
             if not re.fullmatch(r'[1-9][0-9]{0,17}', review):
                 return Response({'error': 'Invalid review ID'}, status=400)
             typ = qs.select_related('workflow').filter(pk=int(review)).first()

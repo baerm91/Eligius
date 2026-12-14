@@ -108,6 +108,7 @@ class TypeReviewTests(Fixtures, TestCase):
         collection = Slg.objects.create(name="Landessammlungen Niederösterreich")
         shared = Muenztyp.objects.create(muenztyptitel="Shared")
         other = Muenztyp.objects.create(muenztyptitel="Other")
+        empty = Muenztyp.objects.create(muenztyptitel="Empty")
         other.Konkordanz.add(shared)
         Obj.objects.create(invnr="A1", Slg=collection, Typ=shared, workflow=self.draft)
         Obj.objects.create(invnr="A2", Slg=collection, Typ=shared, workflow=self.controlled)
@@ -117,8 +118,8 @@ class TypeReviewTests(Fixtures, TestCase):
         api = APIClient()
         api.force_authenticate(User.objects.create(username="reader"))
         rows = api.get("/api/muenztyp_filter/", {"review": "index"}).json()["types"]
-        self.assertEqual([(r["id"], r["landessammlungen_noe"]) for r in rows],
-                         [(shared.pk, True), (other.pk, False)])
+        self.assertEqual([(r["id"], r["landessammlungen_noe"], r["object_count"], r["noe_object_count"]) for r in rows],
+                         [(shared.pk, True, 3, 2), (other.pk, False, 1, 0), (empty.pk, False, 0, 0)])
 
     def test_control_requires_permission_and_current_review(self):
         self.base_data()
