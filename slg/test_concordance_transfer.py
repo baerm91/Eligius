@@ -79,7 +79,7 @@ class ConcordanceTransferTests(TestCase):
         self.typ.save()
         self.target.avbeschr, self.target.rvleg = 'Büste mit Lorbeerkranz n. r.', 'IMP XXII COS XVI'
         self.target.save()
-        with self.assertNumQueries(4):  # Bildtypen werden mitgeladen, keine Einzelabfragen je Typ
+        with self.assertNumQueries(3):  # Bildtypen werden mitgeladen, keine Einzelabfragen je Typ
             data = self.client.get('/api/konkordanz_uebertrag/', {'zitat': 'RIC II'}).data
         [typ] = data['typen']
         self.assertEqual(typ['av'], {'legende': 'IMP CAES DOMIT AVG', 'beschreibung': '', 'bildtyp': 'Kopf mit Lorbeerkranz n. r.'})
@@ -87,3 +87,20 @@ class ConcordanceTransferTests(TestCase):
         target = typ['konkordanzen'][0]
         self.assertEqual(target['av']['beschreibung'], 'Büste mit Lorbeerkranz n. r.')
         self.assertEqual(target['rv']['legende'], 'IMP XXII COS XVI')
+
+    def test_types_carry_nominal_and_mint(self):
+        from slg.models import Mzstaette, Nominal
+        [typ] = self.client.get('/api/konkordanz_uebertrag/', {'zitat': 'RIC II'}).data['typen']
+        target = typ['konkordanzen'][0]
+        self.assertEqual((target['nominal'], target['muenzstaette']), ('', ''))  # ohne Angaben: leer statt Fehler
+        rom = Mzstaette.objects.create(name='Rom')
+        self.typ.Nominal, self.typ.Mzstaette = Nominal.objects.create(name='Denar'), rom
+        self.typ.save()
+        self.target.Nominal, self.target.Mzstaette = Nominal.objects.create(name='Quinar'), rom
+        self.target.save()
+        with self.assertNumQueries(3):  # Nominal und Münzstätte kommen per Join, auch bei den Konkordanzen
+            data = self.client.get('/api/konkordanz_uebertrag/', {'zitat': 'RIC II'}).data
+        [typ] = data['typen']
+        self.assertEqual((typ['nominal'], typ['muenzstaette']), ('Denar', 'Rom'))
+        target = typ['konkordanzen'][0]
+        self.assertEqual((target['nominal'], target['muenzstaette']), ('Quinar', 'Rom'))

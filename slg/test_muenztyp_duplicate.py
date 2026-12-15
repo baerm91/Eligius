@@ -68,3 +68,32 @@ class MuenztypDuplicateDatingTests(Fixtures, TestCase):
         self.client.force_login(self.reader)
         self.assertEqual(self.duplicate(dat_von=100).status_code, 403)
 
+    def test_get_lists_ohne_konkordanz(self):
+        self.client.force_login(self.reader)
+        self.assertIn('ohne_konkordanz', self.client.get(self.url()).json()['overrides'])
+
+    def test_ohne_konkordanz_creates_copy_without_concordance(self):
+        self.client.force_login(self.staff)
+        payload = {'muenztyptitel': 'MIR 14, 266', 'RefId': self.mir.pk, 'nummer': '266', 'link': '',
+                   'dat_von': 107, 'dat_bis': 108, 'ohne_konkordanz': True}
+        response = self.client.post(self.url(), payload, content_type='application/json')
+        self.assertEqual(response.status_code, 201, response.content)
+        copy = Muenztyp.objects.get(pk=response.json()['created_type_id'])
+        self.assertEqual((copy.muenztyptitel, copy.nummer, copy.dat_von, copy.dat_bis), ('MIR 14, 266', '266', 107, 108))
+        self.assertFalse(copy.Konkordanz.exists())
+        self.assertNotIn(copy, self.typ.Konkordanz.all())
+
+    def test_ohne_konkordanz_keeps_explicit_other_targets(self):
+        other = Muenztyp.objects.create(muenztyptitel='RIC II Trajan 999')
+        self.client.force_login(self.staff)
+        for flag in ('ja', '1', 'true'):
+            response = self.duplicate(muenztyptitel=f'MIR 14, 267 {flag}', Konkordanz=other.pk, ohne_konkordanz=flag)
+            self.assertEqual(response.status_code, 201, response.content)
+            copy = Muenztyp.objects.get(pk=response.json()['created_type_id'])
+            self.assertEqual(list(copy.Konkordanz.all()), [other])
+
+    def test_ohne_konkordanz_false_keeps_default(self):
+        self.client.force_login(self.staff)
+        response = self.duplicate(Konkordanz='', ohne_konkordanz='nein')
+        copy = Muenztyp.objects.get(pk=response.json()['created_type_id'])
+        self.assertIn(self.typ, copy.Konkordanz.all())

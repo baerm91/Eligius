@@ -338,6 +338,11 @@ def assign_citation_group(request):
     from ..mtoa_sync import sync_objs_to_mtoa
 
     data = _request_object(request)
+    # Optional „typ_unsicher“: Concordia weist Gruppen mit unsicherem Zitat („RIC IX 7b (ix?)“) mit gesetztem
+    # Typ_unsicher zu. Zuerst geprüft, damit Concordia mit einem ungültigen Wert erkennt, ob der Server das kann.
+    uncertain = data.get('typ_unsicher', None)
+    if uncertain is not None and type(uncertain) is not bool:
+        return Response({'error': 'typ_unsicher muss true oder false sein.'}, status=400)
     members = data.get('members')
     if not isinstance(members, list) or not 0 < len(members) <= 5000:
         return Response({'error': '1 bis 5000 Objekte erwartet.'}, status=400)
@@ -356,16 +361,23 @@ def assign_citation_group(request):
         ids = [pk for pk, inv, old, workflow in rows
                if expected[pk] == inv and old is None and workflow not in protected]
         if ids:
-            Obj.objects.filter(pk__in=ids).update(Typ=typ, modified_at=timezone.now())
+            changes = {'Typ': typ, 'modified_at': timezone.now()}
+            if uncertain:
+                changes['Typ_unsicher'] = True
+            Obj.objects.filter(pk__in=ids).update(**changes)
             sync_objs_to_mtoa(ids)
             content_type = ContentType.objects.get_for_model(Obj)
             LogEntry.objects.bulk_create([
                 LogEntry(user=request.user, content_type=content_type, object_id=str(pk),
                          object_repr=expected[pk][:200], action_flag=CHANGE,
-                         change_message=f'Concordia Zitatgruppe: Münztyp {typ.pk} zugewiesen.')
+                         change_message=f'Concordia Zitatgruppe: Münztyp {typ.pk} zugewiesen'
+                                        + (' (Typ unsicher).' if uncertain else '.'))
                 for pk in ids
             ])
-    return Response({'assigned': len(ids), 'skipped': len(expected) - len(ids)})
+    result = {'assigned': len(ids), 'skipped': len(expected) - len(ids)}
+    if uncertain is not None:
+        result['typ_unsicher'] = uncertain
+    return Response(result)
 
 
 class ObjektDetail(generics.RetrieveUpdateAPIView):

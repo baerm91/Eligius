@@ -286,12 +286,21 @@ def _copy_muenztyp_clone_relations(source, target):
         )
 
 
-def _duplicate_konkordanz_targets(payload, default_type_id):
+def _payload_flag(payload, key):
+    """Ja/Nein-Schalter aus JSON oder Formular: true, 1, "true", "ja" usw."""
+    value = payload.get(key)
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in ("1", "true", "ja", "yes", "on")
+
+
+def _duplicate_konkordanz_targets(payload, default_type_id, include_source=True):
+    """Konkordanz-Ziele der Kopie. include_source=False: Ausgangstyp nicht automatisch (vgl.-Typen)."""
     raw_value = (
         payload.get("Konkordanz")
         or payload.get("konkordanz")
         or payload.get("konkordanz_id")
-        or default_type_id
+        or (default_type_id if include_source else None)
     )
     raw_values = raw_value if isinstance(raw_value, list) else [raw_value]
     target_ids = []
@@ -316,14 +325,15 @@ def _duplicate_konkordanz_targets(payload, default_type_id):
                 seen_ids.add(target_id)
                 target_ids.append(target_id)
 
-    if default_type_id not in seen_ids:
+    if include_source and default_type_id not in seen_ids:
         target_ids.insert(0, default_type_id)
     return target_ids
 
 
 # Felder, die beim Duplizieren überschrieben werden können. Concordia fragt sie per GET ab, bevor es
 # Konkordanztypen anlegt, damit ein älterer Server nie still die Datierung des Ausgangstyps kopiert.
-DUPLICATE_OVERRIDES = ("muenztyptitel", "Ref", "RefId", "nummer", "link", "dat_von", "dat_bis", "dat_verb")
+# „ohne_konkordanz“: Kopie wird nicht automatisch mit dem Ausgangstyp konkordiert (vgl.-Typen, 15.12.2026).
+DUPLICATE_OVERRIDES = ("muenztyptitel", "Ref", "RefId", "nummer", "link", "dat_von", "dat_bis", "dat_verb", "ohne_konkordanz")
 
 
 def _duplicate_dating(payload, source):
@@ -403,7 +413,9 @@ class MuenztypDuplicateView(APIView):
             with transaction.atomic():
                 duplicate = Muenztyp.objects.create(**data)
                 _copy_muenztyp_clone_relations(source, duplicate)
-                target_ids = _duplicate_konkordanz_targets(payload, source.pk)
+                target_ids = _duplicate_konkordanz_targets(
+                    payload, source.pk, include_source=not _payload_flag(payload, "ohne_konkordanz"),
+                )
                 konkordanzen = Muenztyp.objects.filter(pk__in=target_ids).exclude(pk=duplicate.pk)
                 duplicate.Konkordanz.add(*konkordanzen)
         except IntegrityError:

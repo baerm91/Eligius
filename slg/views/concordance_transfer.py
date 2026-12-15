@@ -11,7 +11,7 @@ Inventarnummer zur ID passt. Das Ziel muss eine Konkordanz des Quelltyps sein.
 import re
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
@@ -48,6 +48,9 @@ def _type_summary(typ):
         'zitat': typ.Ref.abk if typ.Ref_id else '',
         'nummer': typ.nummer or '',
         'workflow': _workflow(typ.workflow),
+        # Nominal und Münzstätte vergleicht Concordia zwischen Quell- und Zieltyp.
+        'nominal': typ.Nominal.name if typ.Nominal_id else '',
+        'muenzstaette': (typ.Mzstaette.name or '') if typ.Mzstaette_id else '',
         'av': _side(typ.avleg, typ.avbeschr, typ.av_bildtyp),
         'rv': _side(typ.rvleg, typ.rvbeschr, typ.rv_bildtyp),
     }
@@ -77,9 +80,9 @@ def concordance_transfer_list(request):
             'controlled': bool(obj.workflow and obj.workflow.reihenfolge == CONTROLLED),
             'typ_unsicher': bool(obj.Typ_unsicher),
         })
-    types = (Muenztyp.objects.filter(pk__in=by_type).select_related('Ref', 'workflow', 'av_bildtyp', 'rv_bildtyp')
-             .prefetch_related('Konkordanz__Ref', 'Konkordanz__workflow', 'Konkordanz__av_bildtyp',
-                               'Konkordanz__rv_bildtyp'))
+    related = ('Ref', 'workflow', 'av_bildtyp', 'rv_bildtyp', 'Nominal', 'Mzstaette')
+    types = (Muenztyp.objects.filter(pk__in=by_type).select_related(*related)
+             .prefetch_related(Prefetch('Konkordanz', queryset=Muenztyp.objects.select_related(*related))))
     result = []
     for typ in types:
         item = _type_summary(typ)

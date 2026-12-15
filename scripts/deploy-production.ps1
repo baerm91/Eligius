@@ -84,14 +84,22 @@ try {
     if ($revision -notmatch '^[0-9a-f]{40}$') { throw 'Could not resolve GitLab main.' }
     $state = @(Invoke-Production status)
     if ($state.Count -ne 3 -or $state[0] -notmatch '^sha256:[0-9a-f]{64}$' -or
-        $state[1] -notmatch '^[0-9a-f]{40}$' -or $state[2] -notmatch '^sha256:[0-9a-f]{64}$') {
+        $state[2] -notmatch '^sha256:[0-9a-f]{64}$') {
         throw 'Production did not return a recognized release state.'
     }
     $previousImage, $previousRevision, $previousDigest = $state
-    Invoke-Native { git merge-base --is-ancestor $previousRevision $revision }
+    if ($previousRevision -ne '' -and $previousRevision -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'Production returned an invalid Git revision label.'
+    }
     $registryDigest = Get-RegistryDigest "${repository}:latest"
     if ($registryDigest -ne $previousDigest) {
         throw "Registry latest ($registryDigest) and production ($previousDigest) differ. Check whether another release is in progress."
+    }
+    if ($previousRevision -eq '') {
+        Write-Warning 'Dem laufenden Image fehlt das Git-Commit-Label. Der Digest stimmt mit Registry latest ueberein. Die Git-Abstammung ist fuer dieses Image nicht pruefbar.'
+    }
+    else {
+        Invoke-Native { git merge-base --is-ancestor $previousRevision $revision }
     }
     if (!$CheckOnly -and $previousRevision -eq $revision) {
         Invoke-Production verify $revision $registryDigest
