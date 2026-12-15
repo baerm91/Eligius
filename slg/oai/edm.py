@@ -16,7 +16,9 @@ from .xml import clean_text, element, qname
 
 EDM_SCHEMA = 'https://www.europeana.eu/schemas/edm/EDM.xsd'
 HTTP_URL = URLValidator(schemes=['http', 'https'])
-PERSON_AUTHORITY_FIELDS = ('DNB', 'VIAF', 'DB', 'OeBL', 'mmlo')
+PERSON_ID_FIELDS = ('DNB', 'VIAF')
+BIOGRAPHY_FIELDS = ('DB', 'OeBL', 'mmlo')
+PERSON_AUTHORITY_FIELDS = PERSON_ID_FIELDS + BIOGRAPHY_FIELDS
 
 
 def valid_uri(value):
@@ -211,41 +213,37 @@ def serialize_edm(row, obj, request):
         context(span_uri, 'TimeSpan', de=date_label(row), en=span[2], begin=span[0], end=span[1])
 
     def controlled(prefix, name, text, model, kind='Concept'):
-        literal(cho, prefix, name, text, 'de')
-        if not model:
-            return None
-        english = english_label(model)
-        uri = authority_uri(model.name_nom_id)
+        uri = authority_uri(model.name_nom_id) if model else None
         if uri:
             resource(cho, prefix, name, uri)
-            context(uri, kind, de=text or model.name, en=english)
-        elif clean_text(text):
-            # Without an authority URI the English label goes directly onto the CHO.
-            literal(cho, prefix, name, english, 'en')
-        return uri
+            context(uri, kind, de=text or model.name, en=english_label(model))
+        else:
+            literal(cho, prefix, name, text, 'de')
+            if model and clean_text(text):
+                literal(cho, prefix, name, english_label(model), 'en')
 
     controlled('dc', 'type', row.objekttyp, row.objekttyp_fk)
     controlled('dc', 'type', row.nominal, row.nominal_fk)
     controlled('dcterms', 'medium', row.metall, row.metall_fk)
-    mint_uris = [controlled('dcterms', 'spatial', row.mzstaette, row.mzstaette_fk, 'Place')]
+    mint = row.mzstaette_fk
+    mint_uri = related_place = None
+    if mint:
+        geo = geonames_uri(mint.geonames) or valid_uri(mint.geonames)
+        mint_ids = list(dict.fromkeys(filter(None, (authority_uri(mint.name_nom_id), valid_uri(mint.ndpikmk)))))
+        # GeoNames can describe a modern settlement rather than the historical mint.
+        if mint_ids and geo not in mint_ids:
+            related_place = geo
+        mint_uri = mint_ids[0] if mint_ids else geo
+    if mint_uri:
+        coordinates = mint_coordinates(mint)
+        props = dict(lat=coordinates[0], long=coordinates[1]) if coordinates else {}
+        resource(cho, 'dcterms', 'spatial', mint_uri)
+        context(mint_uri, 'Place', de=row.mzstaette or mint.name, en=english_label(mint),
+                same_as=mint_ids[1:], **props)
+    else:
+        controlled('dcterms', 'spatial', row.mzstaette, mint, 'Place')
     controlled('dcterms', 'spatial', row.region, row.region_fk, 'Place')
     controlled('dc', 'subject', row.herstellung, row.herstellung_fk)
-    if row.mzstaette_fk:
-        mint = row.mzstaette_fk
-        for field in ('geonames', 'ndpikmk'):
-            value = getattr(mint, field)
-            # GeoNames as Europeana's dereferenceable concept URI (sws.geonames.org/{id}/).
-            uri = (geonames_uri(value) if field == 'geonames' else None) or valid_uri(value)
-            if uri:
-                resource(cho, 'dcterms', 'spatial', uri)
-                context(uri, 'Place', de=row.mzstaette or mint.name, en=english_label(mint))
-                mint_uris.append(uri)
-        coordinates = mint_coordinates(mint)
-        for uri in dict.fromkeys(uri for uri in mint_uris if uri and uri in contexts):
-            if coordinates:
-                # All URIs describe the same mint; Eligius' own coordinates apply to each.
-                kind, labels, properties = contexts[uri]
-                contexts[uri] = (kind, labels, {**properties, 'lat': coordinates[0], 'long': coordinates[1]})
 
     literal(cho, 'dc', 'subject', row.typ, 'de')
     for uri, label in typology_entries(obj, row):
@@ -260,14 +258,7 @@ def serialize_edm(row, obj, request):
             if keyword.pk in seen_keywords or not clean_text(keyword.name):
                 continue
             seen_keywords.add(keyword.pk)
-            literal(cho, 'dc', 'subject', keyword.name, 'de')
-            english = english_label(keyword)
-            uri = authority_uri(keyword.name_nom_id)
-            if uri:
-                resource(cho, 'dc', 'subject', uri)
-                context(uri, 'Concept', de=keyword.name, en=english)
-            else:
-                literal(cho, 'dc', 'subject', english, 'en')
+            controlled('dc', 'subject', keyword.name, keyword)
     for side, name, name_en in (('av', 'Vorderseite', 'Obverse'), ('rv', 'Rückseite', 'Reverse')):
         # MTOA already resolves object/type precedence and Offizin placeholders.
         description = getattr(row, side + '_bildtyp')
@@ -302,12 +293,21 @@ def serialize_edm(row, obj, request):
             continue
         seen_people.add(key)
         person = rel.person
-        literal(cho, 'dc', predicate, person.name, 'de')
-        uris = [authority_uri(person.name_nom_id)]
-        uris += [valid_uri(getattr(person, field)) for field in PERSON_AUTHORITY_FIELDS]
-        for uri in dict.fromkeys(uri for uri in uris if uri):
+        ids = [authority_uri(person.name_nom_id)]
+        ids.extend(valid_uri(getattr(person, field)) for field in PERSON_ID_FIELDS)
+        ids = list(dict.fromkeys(filter(None, ids)))
+        # A biography is a document about a person, not another identifier for them.
+        links = [valid_uri(getattr(person, field)) for field in BIOGRAPHY_FIELDS]
+        related = list(dict.fromkeys(link for link in links if link and link not in ids))
+        if ids or related:
+            uri = ids[0] if ids else absolute_uri(request, f'/oai/#person-{rel.person_id}')
             resource(cho, 'dc', predicate, uri)
-            context(uri, 'Agent', de=person.name, en=english_label(person))
+            context(uri, 'Agent', de=person.name, en=english_label(person),
+                    same_as=ids[1:], related=related)
+        else:
+            literal(cho, 'dc', predicate, person.name, 'de')
+    if related_place:
+        resource(cho, 'edm', 'isRelatedTo', related_place)
     element(cho, 'edm', 'type', 'IMAGE')
 
     views = images(row, request)
@@ -348,4 +348,8 @@ def serialize_edm(row, obj, request):
         for name in ('begin', 'end'):
             if name in properties:
                 element(node, 'edm', name, properties[name])
+        for link in properties.get('related', ()):
+            resource(node, 'edm', 'isRelatedTo', link)
+        for link in properties.get('same_as', ()):
+            resource(node, 'owl', 'sameAs', link)
     return root

@@ -13,7 +13,7 @@ from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rdflib import Graph, Literal, Namespace, URIRef
-from rdflib.namespace import DC, DCTERMS, RDF, SKOS
+from rdflib.namespace import DC, DCTERMS, OWL, RDF, SKOS
 
 from .models import (AvBeizeichen, AvBildtyp, AvBildtyp_Schlagwort, AvOffizin, Herstellung, Metall, MtoaPerson, Muenztyp, MuenztypObjektAnzeige,
                      Mzstaette, Mztyp_Person, Nominal, Obj, Objekttyp, Obj_Person,
@@ -390,19 +390,43 @@ class OAITests(OAIFixtures, TestCase):
         self.assertFalse(list(graph.objects(cho, DC.description)))
 
     def test_people_roles_and_external_authorities(self):
-        obj = self.obj()
+        obj = self.obj('15-1-10', Typ=self.typ)
         ruler = PersonFunktion.objects.create(pk=1, name='Münzherr')
         depicted = PersonFunktion.objects.create(pk=2, name='Dargestellte Person')
-        person = Person.objects.create(name='Augustus', name_nom_id='augustus', DNB='https://d-nb.info/gnd/118505122')
-        Obj_Person.objects.create(idfk_Obj=obj, idfk_Person=person, idfk_PersonFunktion=ruler, appears_on_rev=False)
-        Obj_Person.objects.create(idfk_Obj=obj, idfk_Person=person, idfk_PersonFunktion=depicted, appears_on_rev=True)
+        first = Person.objects.create(name='Philippus Arabs', name_nom_id='philip_the_arab',
+                                      DNB='http://d-nb.info/gnd/11874223X', VIAF='https://viaf.org/viaf/67260910')
+        second = Person.objects.create(name='Philippus II.', name_nom_id='philippus_ii',
+                                       DNB='https://d-nb.info/gnd/1033848468', VIAF='https://viaf.org/viaf/88945277')
+        for person, role in ((first, ruler), (first, depicted), (second, ruler)):
+            Obj_Person.objects.create(idfk_Obj=obj, idfk_Person=person, idfk_PersonFunktion=role, appears_on_rev=False)
+        graph, root = self.graph(obj)
+        cho = URIRef(BASE + obj.get_absolute_url() + '#providedCHO')
+        uris = [URIRef('http://nomisma.org/id/' + p.name_nom_id) for p in (first, second)]
+        self.assertCountEqual(graph.objects(cho, DC.creator), uris)
+        self.assertEqual(len(root.findall('.//edm:ProvidedCHO/dc:creator', NS)), 2)
+        self.assertCountEqual(graph.subjects(RDF.type, EDM.Agent), uris)
+        self.assertIn((cho, DC.subject, uris[0]), graph)
+        for person, uri in zip((first, second), uris):
+            self.assertCountEqual(graph.objects(uri, OWL.sameAs), [URIRef(person.DNB), URIRef(person.VIAF)])
+            self.assertIn((uri, SKOS.prefLabel, Literal(person.name, lang='de')), graph)
+            for value in (URIRef(person.DNB), URIRef(person.VIAF), Literal(person.name, lang='de')):
+                self.assertNotIn((cho, DC.subject, value), graph)
+        dc = self.request('GetRecord', metadataPrefix='oai_dc', identifier=identifier(obj.pk))
+        creators = [n.text for n in dc.findall('.//dc:creator', NS)]
+        self.assertIn(first.name, creators)
+        self.assertIn(first.VIAF, creators)
+
+    def test_person_without_nomisma(self):
+        obj = self.obj()
+        ruler = PersonFunktion.objects.create(pk=1, name='Münzherr')
+        for person in (Person.objects.create(name='Unbekannt'),
+                       Person.objects.create(name='Test', DNB='https://d-nb.info/gnd/123', DB='https://example.org/bio')):
+            Obj_Person.objects.create(idfk_Obj=obj, idfk_Person=person, idfk_PersonFunktion=ruler, appears_on_rev=False)
         graph, _ = self.graph(obj)
         cho = URIRef(BASE + obj.get_absolute_url() + '#providedCHO')
-        uri = URIRef('http://nomisma.org/id/augustus')
-        self.assertIn((cho, DC.creator, uri), graph)
-        self.assertIn((cho, DC.subject, uri), graph)
-        self.assertIn((uri, RDF.type, EDM.Agent), graph)
-        self.assertIn((cho, DC.creator, URIRef(person.DNB)), graph)
+        self.assertCountEqual(graph.objects(cho, DC.creator), [Literal('Unbekannt', lang='de'), URIRef(person.DNB)])
+        self.assertIn((URIRef(person.DNB), EDM.isRelatedTo, URIRef(person.DB)), graph)
+        self.assertFalse(list(graph.objects(URIRef(person.DNB), OWL.sameAs)))
 
     def test_separate_rights_and_freetext_not_assumed(self):
         obj = self.obj()
@@ -592,10 +616,10 @@ class KulturpoolLabelAndRightsTests(OAIFixtures, TestCase):
         self.assertIn((silver, SKOS.prefLabel, Literal('Silver', lang='en')), graph)
         self.assertIn((URIRef('http://nomisma.org/id/denarius'), SKOS.prefLabel, Literal('Denarius', lang='en')), graph)
         self.assertIn((URIRef('http://nomisma.org/id/struck'), SKOS.prefLabel, Literal('Struck', lang='en')), graph)
-        for rome in (URIRef('http://nomisma.org/id/rome'), URIRef('https://sws.geonames.org/3169070/')):
-            self.assertIn((rome, RDF.type, EDM.Place), graph)
-            self.assertIn((rome, SKOS.prefLabel, Literal('Rom', lang='de')), graph)
-            self.assertIn((rome, SKOS.prefLabel, Literal('Rome', lang='en')), graph)
+        rome = URIRef('http://nomisma.org/id/rome')
+        self.assertIn((rome, RDF.type, EDM.Place), graph)
+        self.assertIn((rome, SKOS.prefLabel, Literal('Rom', lang='de')), graph)
+        self.assertIn((rome, SKOS.prefLabel, Literal('Rome', lang='en')), graph)
         # Missing translations add no empty English label.
         coin = URIRef('http://nomisma.org/id/coin')
         self.assertEqual(list(graph.objects(coin, SKOS.prefLabel)), [Literal('Münze', lang='de')])
@@ -873,13 +897,25 @@ class KulturpoolEnrichmentTests(OAIFixtures, TestCase):
                     if n.get('{%s}about' % NS['rdf']) == uri)
         return [child.tag.split('}')[1] for child in node]
 
-    def test_mint_coordinates_on_every_mint_place_in_xsd_order(self):
+    def test_single_mint_place_with_coordinates_in_xsd_order(self):
         Mzstaette.objects.filter(pk=self.mint.pk).update(lat=41.893, long=12.4829)
         graph, root = self.graph(self.obj(Typ=self.typ))
-        for rome in ('http://nomisma.org/id/rome', 'https://sws.geonames.org/3169070/'):
-            self.assertIn((URIRef(rome), WGS84.lat, Literal('41.893')), graph)
-            self.assertIn((URIRef(rome), WGS84.long, Literal('12.4829')), graph)
-            self.assertEqual(self.children(root, 'Place', rome)[:3], ['lat', 'long', 'prefLabel'])
+        rome = 'http://nomisma.org/id/rome'
+        cho = next(graph.subjects(RDF.type, EDM.ProvidedCHO))
+        self.assertEqual(list(graph.objects(cho, DCTERMS.spatial)), [URIRef(rome)])
+        self.assertIn((cho, EDM.isRelatedTo, URIRef('https://sws.geonames.org/3169070/')), graph)
+        self.assertIn((URIRef(rome), WGS84.lat, Literal('41.893')), graph)
+        self.assertIn((URIRef(rome), WGS84.long, Literal('12.4829')), graph)
+        self.assertEqual(self.children(root, 'Place', rome)[:3], ['lat', 'long', 'prefLabel'])
+
+    def test_mint_without_nomisma_uses_geonames_once(self):
+        Mzstaette.objects.filter(pk=self.mint.pk).update(name_nom_id='')
+        graph, _ = self.graph(self.obj(Typ=self.typ))
+        cho = next(graph.subjects(RDF.type, EDM.ProvidedCHO))
+        geo = URIRef('https://sws.geonames.org/3169070/')
+        self.assertEqual(list(graph.objects(cho, DCTERMS.spatial)), [geo])
+        self.assertIn((geo, SKOS.prefLabel, Literal('Rom', lang='de')), graph)
+        self.assertNotIn((cho, EDM.isRelatedTo, geo), graph)
 
     def test_missing_or_placeholder_coordinates_are_omitted(self):
         Mzstaette.objects.filter(pk=self.mint.pk).update(lat=0, long=0)
@@ -920,13 +956,13 @@ class KulturpoolEnrichmentTests(OAIFixtures, TestCase):
         cho = URIRef(BASE + obj.get_absolute_url() + '#providedCHO')
         self.assertIn((cho, DC.description, Literal('Obverse: Head right', lang='en')), graph)
         self.assertFalse([d for d in graph.objects(cho, DC.description) if str(d).startswith('Reverse')])
-        self.assertIn((cho, DC.subject, Literal('Victoria', lang='de')), graph)
+        self.assertNotIn((cho, DC.subject, Literal('Victoria', lang='de')), graph)
         self.assertIn((cho, DC.subject, URIRef('http://nomisma.org/id/victoria')), graph)
         self.assertIn((URIRef('http://nomisma.org/id/victoria'), SKOS.prefLabel, Literal('Victory', lang='en')), graph)
         self.assertIn((cho, DC.subject, Literal('Adler', lang='de')), graph)
         self.assertIn((cho, DC.subject, Literal('Eagle', lang='en')), graph)
         subjects = [n.text for n in root.iter('{%s}subject' % NS['dc'])]
-        self.assertEqual(subjects.count('Victoria'), 1)
+        self.assertEqual(subjects.count('Victoria'), 0)
 
     def test_english_literal_without_authority_uri(self):
         brass = Metall.objects.create(name='Messing', name_en='Brass')

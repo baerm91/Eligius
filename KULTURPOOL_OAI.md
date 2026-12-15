@@ -213,7 +213,7 @@ Ein Objekt bleibt genau ein `edm:ProvidedCHO`.
 | --- | --- |
 | `invnr` | `dc:identifier` |
 | `objekttitel`; Fallback Nominal/Objekttyp + Prägeherren + Datierung | `dc:title` |
-| Objekttyp und Nominal | `dc:type`, Label und vorhandene URI |
+| Objekttyp und Nominal | `dc:type`, URI mit Kontextlabel oder Klartext |
 | Sammlung | `dcterms:isPartOf`; zusätzlich URI der Sammlungsseite und gültige `nomisma_collection_uri` |
 | Verbale/numerische Datierung | `dcterms:temporal` |
 | Material | `dcterms:medium` |
@@ -238,21 +238,37 @@ entsprechen der offiziellen EDM-XSD.
 
 ### Nomisma und andere Normdaten
 
+Bei kontrollierten Begriffen und Personen steht der Name an der verknüpften
+Kontextressource. Ein zusätzliches gleichlautendes Textfeld am Objekt entfällt.
+Das flache Format `oai_dc` gibt Namen und Kennungen weiterhin direkt aus.
+Nach der Umstellung ist ein vollständiger Neuabruf durch Kulturpool sinnvoll,
+da eine Änderung der Serialisierung die OAI-Zeitstempel der Objekte unverändert lässt.
+
 Gültige HTTP(S)-URIs aus `name_nom_id` werden als `rdf:resource` ausgegeben.
 Ein bloßer Identifier wie `ar` wird ausschließlich in einem ausdrücklich
 als Nomisma-ID bezeichneten Feld zu `http://nomisma.org/id/ar` erweitert.
 Andere externe IDs werden nicht pauschal in Nomisma-URIs verwandelt.
 
-Zusätzlich zum lesbaren Label gibt es passende `skos:Concept`, `edm:Place`
-oder `edm:Agent`-Kontextressourcen mit `skos:prefLabel`. Für Personen werden
-vorhandene gültige URIs aus `DNB`, `VIAF`, `DB`, `OeBL` und `mmlo` erhalten.
+Pro Person und Rolle verweist das Objekt einmal auf denselben `edm:Agent`.
+Die erste gültige URI aus Nomisma, GND und VIAF identifiziert die Person.
+Weitere Personenkennungen stehen am Agent als `owl:sameAs`. Biografien
+(`DB`, `OeBL`, `mmlo`) werden als `edm:isRelatedTo` verlinkt. Bei ausschließlich
+biografischen Links erhält die Person eine lokale URI, ganz ohne Links
+steht der Name direkt am Objekt.
+
+Münzstätte und Region erhalten je einen räumlichen Bezug. Für die Münzstätte
+haben Nomisma und danach NDP-IKMK Vorrang. Eine zweite Münzstättenkennung
+steht als `owl:sameAs` am Ort. Eine zusätzliche GeoNames-URI wird am Objekt
+über `edm:isRelatedTo` verknüpft, da die moderne Stadt und die historische
+Münzstätte nicht zwingend identisch sind. Ohne Münzstättenkennung dient
+GeoNames direkt als Ortsreferenz.
 Bekannte `geonames`-IDs werden als `https://sws.geonames.org/{id}/` abgebildet
 (dereferenzierbares Europeana-Muster; Anreicherung siehe `IDENTIFIER_ENRICHMENT.md`);
 `ndpikmk` wird nur bei einer bereits vorhandenen absoluten URI übernommen.
 Fehlende oder syntaktisch ungültige URIs werden nicht erfunden.
 
 Kulturpool löst externe URIs für die Anzeige nicht auf (Rückmeldung November
-2026), deshalb trägt jede ausgegebene URI eine Kontextressource mit
+2026), deshalb tragen die primären Normdatenressourcen ein
 `skos:prefLabel`. Labels sind deutsch (`xml:lang="de"`); ist im Vokabular
 `name_en` gepflegt, folgt ein zweites Label mit `xml:lang="en"`. Das gilt für
 Material, Nominal, Münzstätte (Migration `0106_material_nominal_mint_english`),
@@ -286,8 +302,7 @@ für Objektverweise. Bei mehrfach vorkommender URI gilt das erste Label.
 
 Ergänzt im EDM-Export (DC unverändert):
 
-- **Koordinaten**: Jede `edm:Place`-Ressource der Münzstätte (Nomisma, GeoNames,
-  NDP-IKMK) erhält `wgs84_pos:lat` / `wgs84_pos:long` aus `Mzstaette.lat/long`,
+- **Koordinaten**: Die `edm:Place`-Ressource der Münzstätte erhält `wgs84_pos:lat` / `wgs84_pos:long` aus `Mzstaette.lat/long`,
   in der von der EDM-XSD verlangten Reihenfolge vor `skos:prefLabel`. Fehlende,
   ungültige oder 0/0-Werte werden ausgelassen. Münzstätten ohne jede URI
   bekommen keine eigene Place-Ressource.
@@ -299,8 +314,8 @@ Ergänzt im EDM-Export (DC unverändert):
 - **Englische Bildbeschreibungen**: `dc:description xml:lang="en"`
   (`Obverse: …` / `Reverse: …`) aus `AvBildtyp.name_en` / `RvBildtyp.name_en`.
 - **Ikonographische Schlagworte**: Schlagworte der exportierten Av-/Rv-Bildtypen
-  als `dc:subject` (de); mit `name_nom_id` als URI plus `skos:Concept` (de/en),
-  ohne URI als zusätzliches `xml:lang="en"`-Literal. Doppelte Schlagworte
+  als `dc:subject` mit `name_nom_id` als URI plus `skos:Concept` (de/en),
+  ohne URI als deutsche und ggf. englische Literale. Doppelte Schlagworte
   beider Seiten erscheinen einmal.
 - **Englische Labels**: `slg.services.authority_display.english_label` liefert
   unabhängig von der Request-Sprache geprüfte Labels, `name_en` oder das Label aus
