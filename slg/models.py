@@ -2171,3 +2171,11 @@ class MtoaSyncAuftrag(models.Model):
 		verbose_name_plural = 'MTOA-Aktualisierungen (ausstehend)'
 		constraints = [models.UniqueConstraint(
 			fields=['model_label', 'object_pk'], name='mtoa_sync_auftrag_unique')]
+
+class ConcordiaTypeRevision(models.Model):
+    """Last observed content per type, including tombstones. Row zero coordinates scans."""
+    type_id = models.PositiveBigIntegerField(primary_key=True)
+    revision = models.PositiveBigIntegerField(default=0, db_index=True)
+    digest = models.CharField(max_length=64)
+    checked = models.DateTimeField(null=True)
+    payload = models.BinaryField(null=True)
