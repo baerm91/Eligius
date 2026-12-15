@@ -123,6 +123,14 @@
     <p>
       {% translate "Mit Ihrer Einwilligung erfasst Matomo Seitenaufrufe, Downloads und Klicks auf externe Links. Die Messdaten werden an fbka.donau-uni.ac.at übermittelt." %}
     </p>
+    {% get_current_language as current_language %}
+    <p>
+      {% if current_language|slice:":2" == "en" %}
+        Matomo masks the last two octets of IPv4 addresses. Only the major version of the browser is stored. Visit data is retained for 120 days.
+      {% else %}
+        Matomo maskiert die letzten beiden Oktette von IPv4-Adressen. Von der Browserversion wird nur die Hauptversion gespeichert. Die Besuchsdaten werden für 120 Tage gespeichert.
+      {% endif %}
+    </p>
     <p>
       {% translate "Matomo wird nur aktiviert, wenn Sie über den Cookie-Banner Ihre ausdrückliche Einwilligung erteilt haben. Die Rechtsgrundlage ist Art. 6 Abs. 1 lit. a DSGVO (Einwilligung)." %}
     </p>
