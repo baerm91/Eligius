@@ -1,3 +1,5 @@
+import re
+
 from django import forms
 from django.conf import settings
 from django.db import models
@@ -38,6 +40,9 @@ def format_dat_verb(von, bis, ad_suffix_below=None):
 	return text
 
 
+RA_PHOTO_ROOT = '/fotos/LSNOE/RA/'
+
+
 def resolve_bildpfad(slg=None, slgteil=None):
 	basis_url = None
 	endung_av = None
@@ -48,6 +53,11 @@ def resolve_bildpfad(slg=None, slgteil=None):
 		return bool(value and str(value).startswith(('http://', 'https://')))
 
 	def build_local_base(slg_obj, slgteil_obj=None):
+		# Das Uni-Fotolaufwerk liegt außerhalb von collectstatic.
+		if slgteil_obj and (slgteil_obj.lokaler_unterordner == 'LSNOE/RA' or (
+				slg_obj and slg_obj.lokaler_ordnername == 'LSNOE'
+				and slgteil_obj.lokaler_unterordner == 'RA')):
+			return RA_PHOTO_ROOT
 		static_subdir = getattr(settings, 'SLG_BILDER_STATIC_SUBDIR', 'slg_bilder')
 		parts = [
 			settings.STATIC_URL.rstrip('/'),
@@ -96,13 +106,27 @@ def build_bild_urls_for_invnr(invnr, slg=None, slgteil=None):
 	if not basis_url or not resolved_invnr:
 		return None
 
+	fallback = None
+	if basis_url.rstrip('/') == RA_PHOTO_ROOT.rstrip('/'):
+		basis_url = RA_PHOTO_ROOT
+		if slgteil and slg and (slg.bildurl or '').startswith(('http://', 'https://')):
+			fallback = build_bild_urls_for_invnr(invnr, slg)
+		match = re.fullmatch(r'CAR-N-([1-9][0-9]*)', resolved_invnr)
+		if match:
+			start = int(match[1]) // 1000 * 1000
+			basis_url += f'{start or 1}-{start + 999}/'
+		elif fallback:
+			return fallback
+
 	urls = {
 		'av': f"{basis_url}{resolved_invnr}{endung_av}.jpg",
 		'rv': f"{basis_url}{resolved_invnr}{endung_rv}.jpg",
 		'thumbnail_av': f"{basis_url}thumbnails/{resolved_invnr}{endung_av}.webp",
 		'thumbnail_rv': f"{basis_url}thumbnails/{resolved_invnr}{endung_rv}.webp"
 	}
-	if resolved_invnr_alt and resolved_invnr_alt != resolved_invnr:
+	if fallback:
+		urls.update({key + '_alt': fallback[key] for key in urls})
+	elif resolved_invnr_alt and resolved_invnr_alt != resolved_invnr:
 		urls.update({
 			'av_alt': f"{basis_url}{resolved_invnr_alt}{endung_av}.jpg",
 			'rv_alt': f"{basis_url}{resolved_invnr_alt}{endung_rv}.jpg",
