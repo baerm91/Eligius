@@ -190,11 +190,18 @@ def _nomisma_candidates(value):
         values.append(f"https://nomisma.org/id/{clean}")
     return values
 
-def _lookup_by_name_or_nomisma(model, value):
+def _lookup_by_name_or_nomisma(model, value, *, strict=False):
     clean = _clean_concordia_value(value)
     if not clean:
         return None
     candidates = _nomisma_candidates(clean)
+    if strict:
+        match = Q(name__iexact=clean)
+        if hasattr(model, "name_nom_id"):
+            suffix = clean.rstrip("/").split("/")[-1]
+            match |= Q(name_nom_id__in=candidates) | Q(name_nom_id__iendswith=f"/{suffix}")
+        hits = list(model.objects.filter(match)[:2])
+        return hits[0] if len(hits) == 1 else None
     if hasattr(model, "name_nom_id"):
         obj = model.objects.filter(name_nom_id__in=candidates).first()
         if obj:
@@ -508,13 +515,13 @@ def _safe_int(value):
     except (TypeError, ValueError):
         return None
 
-def _add_concordia_person(muenztyp, raw_value, funktion_id, appears_on_rev, unresolved):
+def _add_concordia_person(muenztyp, raw_value, funktion_id, appears_on_rev, unresolved, *, strict=False):
     clean = _clean_concordia_value(raw_value)
     if not clean:
         return
     values = [part.strip() for part in re.split(r"[,;]", clean) if part.strip()]
     for value in values:
-        person = _lookup_by_name_or_nomisma(Person, value)
+        person = _lookup_by_name_or_nomisma(Person, value, strict=strict)
         if not person:
             unresolved.append({"field": "person", "value": value})
             continue
@@ -538,13 +545,16 @@ class ConcordiaMuenztypCreateView(APIView):
     ]
     permission_classes = [AuthenticatedReadStaffModelWrite]
 
-    def post(self, request):
+    def post(self, request, series=False):
         payload = _request_object(request)
         unresolved = []
         muenztyptitel = _clean_concordia_value(payload.get("muenztyptitel") or payload.get("prefLabel"))
         if not muenztyptitel:
             return Response({"ok": False, "error": "muenztyptitel or prefLabel is required"}, status=400)
 
+        strict = series
+        if strict and Muenztyp.objects.filter(muenztyptitel__iexact=muenztyptitel).exists():
+            return Response({"error": "Typ bereits vorhanden. Bestand aktualisieren."}, status=409)
         with transaction.atomic():
             obj = Muenztyp(
                 muenztyptitel=muenztyptitel,
@@ -559,15 +569,24 @@ class ConcordiaMuenztypCreateView(APIView):
                 nummer=_clean_concordia_value(payload.get("nummer")),
             )
 
-            obj.Nominal = _lookup_by_name_or_nomisma(Nominal, payload.get("Nominal") or payload.get("hasDenomination"))
-            obj.Mzstaette = _lookup_by_name_or_nomisma(Mzstaette, payload.get("Mzstaette") or payload.get("hasMint"))
-            obj.Muenzstand = _lookup_by_name_or_nomisma(Muenzstand, payload.get("Muenzstand") or payload.get("hasMuenzstand") or "Antike Herrscherprägung")
+            obj.Nominal = _lookup_by_name_or_nomisma(Nominal, payload.get("Nominal") or payload.get("hasDenomination"), strict=strict)
+            obj.Mzstaette = _lookup_by_name_or_nomisma(Mzstaette, payload.get("Mzstaette") or payload.get("hasMint"), strict=strict)
+            obj.Muenzstand = _lookup_by_name_or_nomisma(Muenzstand, payload.get("Muenzstand") or payload.get("hasMuenzstand") or "Antike Herrscherprägung", strict=strict)
             obj.Ref = _lookup_ref(payload.get("Ref"), payload.get("RefId"))
             obj.av_bildtyp = _lookup_by_id_or_name(AvBildtyp, payload.get("av_bildtyp"), payload.get("av_bildtyp_label"))
             obj.rv_bildtyp = _lookup_by_id_or_name(RvBildtyp, payload.get("rv_bildtyp"), payload.get("rv_bildtyp_label"))
-            obj.rv_beizeichen = _lookup_by_name_or_nomisma(RvBeizeichen, payload.get("rv_beizeichen") or payload.get("rv_beizeichen_suggestion") or payload.get("mintMark"))
+            obj.rv_beizeichen = _lookup_by_name_or_nomisma(RvBeizeichen, payload.get("rv_beizeichen") or payload.get("rv_beizeichen_suggestion") or payload.get("mintMark"), strict=strict)
             if "OffizinSymbol" in globals():
-                obj.rv_offizin_symbol = _lookup_by_name_or_nomisma(OffizinSymbol, payload.get("rv_offizin_symbol") or payload.get("rv_offizin_symbol_suggestion") or payload.get("officinaMark"))
+                obj.rv_offizin_symbol = _lookup_by_name_or_nomisma(OffizinSymbol, payload.get("rv_offizin_symbol") or payload.get("rv_offizin_symbol_suggestion") or payload.get("officinaMark"), strict=strict)
+
+            if strict:
+                if not obj.Ref or obj.Ref.abk.casefold() != str(payload.get("Ref")).casefold():
+                    return Response({"error": "Referenz und Zitat-ID stimmen nicht überein."}, status=409)
+                for side in ("av_bildtyp", "rv_bildtyp"):
+                    resolved = getattr(obj, side)
+                    label = payload.get(side + "_label")
+                    if not resolved or str(resolved.pk) != str(payload.get(side)) or (label and label != resolved.name):
+                        return Response({"error": f"Bildtyp geändert: {side}. Bitte neu auswählen."}, status=409)
 
             for field_name, raw_value, resolved in [
                 ("hasDenomination", payload.get("hasDenomination"), obj.Nominal),
@@ -576,8 +595,8 @@ class ConcordiaMuenztypCreateView(APIView):
                 ("Ref", payload.get("Ref"), obj.Ref),
                 ("av_bildtyp", payload.get("av_bildtyp") or payload.get("av_bildtyp_label") or payload.get("desc_obv"), obj.av_bildtyp),
                 ("rv_bildtyp", payload.get("rv_bildtyp") or payload.get("rv_bildtyp_label") or payload.get("desc_rev"), obj.rv_bildtyp),
-                ("rv_beizeichen", payload.get("rv_beizeichen_suggestion") or payload.get("mintMark"), obj.rv_beizeichen),
-                ("rv_offizin_symbol", payload.get("rv_offizin_symbol_suggestion") or payload.get("officinaMark"), getattr(obj, "rv_offizin_symbol", None)),
+                ("rv_beizeichen", payload.get("rv_beizeichen") or payload.get("rv_beizeichen_suggestion") or payload.get("mintMark"), obj.rv_beizeichen),
+                ("rv_offizin_symbol", payload.get("rv_offizin_symbol") or payload.get("rv_offizin_symbol_suggestion") or payload.get("officinaMark"), getattr(obj, "rv_offizin_symbol", None)),
             ]:
                 if _clean_concordia_value(raw_value) and not resolved:
                     unresolved.append({"field": field_name, "value": raw_value})
@@ -586,10 +605,14 @@ class ConcordiaMuenztypCreateView(APIView):
                 obj.save()
             except IntegrityError:
                 return Response({"ok": False, "error": "Münztyp mit diesem Titel existiert bereits"}, status=409)
-            _add_concordia_person(obj, payload.get("hasAuthority"), 1, False, unresolved)
-            _add_concordia_person(obj, payload.get("hasIssuer"), 1, False, unresolved)
-            _add_concordia_person(obj, payload.get("dargestellt_av_eligius") or payload.get("dargestellt_av"), 2, False, unresolved)
-            _add_concordia_person(obj, payload.get("dargestellt_rv"), 2, True, unresolved)
+            _add_concordia_person(obj, payload.get("hasAuthority"), 1, False, unresolved, strict=strict)
+            _add_concordia_person(obj, payload.get("hasIssuer"), 1, False, unresolved, strict=strict)
+            _add_concordia_person(obj, payload.get("dargestellt_av_eligius") or payload.get("dargestellt_av"), 2, False, unresolved, strict=strict)
+            _add_concordia_person(obj, payload.get("dargestellt_rv"), 2, True, unresolved, strict=strict)
+            if strict and unresolved:
+                transaction.set_rollback(True)
+                fields = ", ".join(str(entry["field"]) for entry in unresolved)
+                return Response({"error": "Nicht aufgelöst: " + fields, "unresolved": unresolved}, status=409)
 
         return Response({
             "ok": True,

@@ -331,7 +331,7 @@ def objekte_bulk_api(request):
 @api_view(['POST'])
 @authentication_classes([QueryParamTokenAuthentication, SessionAuthentication, TokenAuthentication])
 @permission_classes([staff_with_perms('slg.change_obj')])
-def assign_citation_group(request):
+def assign_citation_group(request, review=False):
     from django.contrib.admin.models import CHANGE, LogEntry
     from django.contrib.contenttypes.models import ContentType
     from django.utils import timezone
@@ -358,22 +358,38 @@ def assign_citation_group(request):
         rows = Obj.objects.select_for_update().filter(pk__in=expected).order_by('pk').values_list(
             'pk', 'invnr', 'Typ_id', 'workflow_id')
         protected = set(controlled)
-        ids = [pk for pk, inv, old, workflow in rows
-               if expected[pk] == inv and old is None and workflow not in protected]
-        if ids:
+        if review:
+            if len(protected) != 1 or not Workflow.objects.filter(pk__in=protected, name__iexact="kontrolliert").exists():
+                return Response({"error": "Workflow kontrolliert nicht eindeutig."}, status=409)
+            if any("workflow" not in m or (m["workflow"] is not None and type(m["workflow"]) is not int)
+                   for m in members) or len(expected) != len(members):
+                return Response({"error": "Eindeutige Auswahl mit bisherigem Workflow erwartet."}, status=400)
+            before = {m["id"]: m["workflow"] for m in members}
+            ids = [pk for pk, inv, old, workflow, unsure in rows.values_list(
+                'pk', 'invnr', 'Typ_id', 'workflow_id', 'Typ_unsicher')
+                if expected[pk] == inv and old == typ.pk and not unsure
+                and workflow == before[pk] and workflow not in protected]
+            changes = {'workflow_id': next(iter(protected)), 'modified_at': timezone.now()}
+            message = f'Concordia Gruppenkontrolle: Exemplare von Typ {typ.pk} kontrolliert.'
+        else:
+            ids = [pk for pk, inv, old, workflow in rows
+                   if expected[pk] == inv and old is None and workflow not in protected]
             changes = {'Typ': typ, 'modified_at': timezone.now()}
             if uncertain:
                 changes['Typ_unsicher'] = True
+            message = f'Concordia Zitatgruppe: Münztyp {typ.pk} zugewiesen' + (' (Typ unsicher).' if uncertain else '.')
+        if ids:
             Obj.objects.filter(pk__in=ids).update(**changes)
             sync_objs_to_mtoa(ids)
             content_type = ContentType.objects.get_for_model(Obj)
             LogEntry.objects.bulk_create([
                 LogEntry(user=request.user, content_type=content_type, object_id=str(pk),
                          object_repr=expected[pk][:200], action_flag=CHANGE,
-                         change_message=f'Concordia Zitatgruppe: Münztyp {typ.pk} zugewiesen'
-                                        + (' (Typ unsicher).' if uncertain else '.'))
+                         change_message=message)
                 for pk in ids
             ])
+    if review:
+        return Response({'controlled': ids, 'skipped': len(expected) - len(ids)})
     result = {'assigned': len(ids), 'skipped': len(expected) - len(ids)}
     if uncertain is not None:
         result['typ_unsicher'] = uncertain

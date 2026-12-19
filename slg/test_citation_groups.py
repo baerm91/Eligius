@@ -1,7 +1,7 @@
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from slg.models import Workflow, Obj, MuenztypObjektAnzeige
+from slg.models import Workflow, Obj, MuenztypObjektAnzeige, AvBildtyp, RvBildtyp, Ref
 from slg.test_editor_mcp import fixtures
 
 
@@ -42,3 +42,50 @@ class CitationGroupTests(TestCase):
         obj.refresh_from_db()
         self.assertEqual(obj.Typ_id, typ.pk)
         self.assertTrue(obj.Typ_unsicher)
+
+    def test_group_control_guards_type_workflow_inventory_and_uncertainty(self):
+        user, typ, obj, classified, _ = fixtures()
+        user.is_staff = True
+        user.save()
+        target = Workflow.objects.create(name="kontrolliert", reihenfolge=3)
+        uncertain = Obj.objects.create(invnr="E-4", Slg=obj.Slg, Typ=typ, Typ_unsicher=True, Objekttyp=None, workflow=None)
+        client = APIClient()
+        client.force_authenticate(user)
+        path = "/api/objekte/gruppenkontrolle/"
+        members = [{"id": row.pk, "inv": row.invnr, "workflow": None} for row in (classified, obj, uncertain)]
+        data = {"type": typ.pk, "members": members}
+        for field, wrong in (("inv", "stale"), ("workflow", 99)):
+            stale = dict(data, members=[dict(members[0], **{field: wrong})])
+            self.assertEqual(client.post(path, stale, format="json").data["controlled"], [])
+        self.assertEqual(client.post(path, data, format="json").data, {"controlled": [classified.pk], "skipped": 2})
+        self.assertEqual(client.post(path, data, format="json").data["controlled"], [])
+        classified.refresh_from_db()
+        self.assertEqual(classified.workflow_id, target.pk)
+        self.assertEqual(classified.Typ_id, typ.pk)
+
+    def test_strict_creation_rolls_back_unresolved_values(self):
+        user, typ, *_ = fixtures()
+        user.is_superuser = user.is_staff = True
+        user.save()
+        client = APIClient()
+        client.force_authenticate(user)
+        path = "/api/muenztyp_from_concordia/serie/"
+        from slg.models import Herstellung, Objekttyp
+        Herstellung.objects.create(pk=1, name="Prägung")
+        Objekttyp.objects.create(pk=1, name="Münze")
+        Workflow.objects.create(pk=2, name="in Bearbeitung", reihenfolge=2)
+        ref = Ref.objects.create(abk="RIC IX")
+        av = AvBildtyp.objects.create(name="Kopf")
+        rv = RvBildtyp.objects.create(name="Victoria")
+        data = {"muenztyptitel": "Series test", "hasAuthority": "Unknown test authority",
+                "Ref": ref.abk, "RefId": ref.pk, "nummer": "Siscia 15A", "hasMint": "Siscia",
+                "hasDenomination": "Follis", "av_bildtyp": av.pk, "rv_bildtyp": rv.pk}
+        self.assertEqual(client.post(path, data, format="json").status_code, 409)
+        self.assertFalse(type(typ).objects.filter(muenztyptitel="Series test").exists())
+        del data["hasAuthority"]
+        for override in ({"hasMint": "Sisc"}, {"av_bildtyp_label": "X"}, {"Ref": "RIC VI"}):
+            self.assertEqual(client.post(path, {**data, **override}, format="json").status_code, 409)
+        result = client.post(path, data, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(result.data["unresolved"], [])
+        self.assertEqual(client.post(path, data, format="json").status_code, 409)
