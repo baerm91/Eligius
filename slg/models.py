@@ -660,6 +660,20 @@ class AvBildtyp(models.Model):
 
 class AvBeizeichen(models.Model):
 	name = models.CharField(max_length=250, verbose_name='AvBeizeichen')
+
+	def clean(self):
+		super().clean()
+		from .services.beizeichen import find_duplicate_beizeichen, normalize_beizeichen_name
+		if self.name:
+			self.name = normalize_beizeichen_name(self.name)
+		if self.name and find_duplicate_beizeichen(type(self), self.name, exclude_pk=self.pk):
+			raise ValidationError({'name': 'Ein Beizeichen mit diesem Namen existiert bereits.'})
+
+	def save(self, *args, **kwargs):
+		from .services.beizeichen import normalize_beizeichen_name
+		if self.name is not None:
+			self.name = normalize_beizeichen_name(self.name)
+		super().save(*args, **kwargs)
 	
 	def __str__(self):
 		return self.name
@@ -716,6 +730,20 @@ class RvBildtyp(models.Model):
 
 class RvBeizeichen(models.Model):
 	name = models.CharField(max_length=250, verbose_name='RvBeizeichen')
+
+	def clean(self):
+		super().clean()
+		from .services.beizeichen import find_duplicate_beizeichen, normalize_beizeichen_name
+		if self.name:
+			self.name = normalize_beizeichen_name(self.name)
+		if self.name and find_duplicate_beizeichen(type(self), self.name, exclude_pk=self.pk):
+			raise ValidationError({'name': 'Ein Beizeichen mit diesem Namen existiert bereits.'})
+
+	def save(self, *args, **kwargs):
+		from .services.beizeichen import normalize_beizeichen_name
+		if self.name is not None:
+			self.name = normalize_beizeichen_name(self.name)
+		super().save(*args, **kwargs)
 	
 	def __str__(self):
 		return self.name

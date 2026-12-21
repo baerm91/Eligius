@@ -31,6 +31,18 @@ from .models import (
 )
 
 
+from .services.beizeichen import normalize_beizeichen_name
+
+
+class BeizeichenForeignKeyWidget(ForeignKeyWidget):
+    """ForeignKeyWidget das Punkt-Varianten (z. B. ● -> •) vor dem Lookup normalisiert."""
+
+    def clean(self, value, row=None, **kwargs):
+        if isinstance(value, str):
+            value = normalize_beizeichen_name(value)
+        return super().clean(value, row=row, **kwargs)
+
+
 class MuenztypImport(resources.ModelResource):
     Objekttyp = fields.Field(
         column_name='Objekttyp',
@@ -80,7 +92,7 @@ class MuenztypImport(resources.ModelResource):
     av_beizeichen = fields.Field(
         column_name='AvBeizeichen',
         attribute='av_beizeichen',
-        widget=ForeignKeyWidget(AvBeizeichen, field='name'))
+        widget=BeizeichenForeignKeyWidget(AvBeizeichen, field='name'))
 
     av_bildrand = fields.Field(
         column_name='AvBildrand',
@@ -95,7 +107,7 @@ class MuenztypImport(resources.ModelResource):
     rv_beizeichen = fields.Field(
         column_name='RvBeizeichen',
         attribute='rv_beizeichen',
-        widget=ForeignKeyWidget(RvBeizeichen, field='name'))
+        widget=BeizeichenForeignKeyWidget(RvBeizeichen, field='name'))
 
     rv_bildrand = fields.Field(
         column_name='RvBildrand',

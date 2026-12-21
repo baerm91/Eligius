@@ -31,6 +31,7 @@ urlpatterns = [
     path('muenztyp/<int:type_id>/kontrolliert/', mark_type_reviewed),
     path('muenztyp/<int:type_id>/titel/', apply_review_title),
     path('muenztyp/<int:type_id>/beschreibung/', apply_review_description),
+    path('muenztyp_from_concordia/serie/avbeizeichen/', views.ConcordiaMuenztypCreateView.as_view(), {'series': True}),
     path('muenztyp_from_concordia/serie/', views.ConcordiaMuenztypCreateView.as_view(), {'series': True}),
     path('muenztyp_from_concordia/', views.ConcordiaMuenztypCreateView.as_view()),
     path('muenztyp_sync/', TypeSyncView.as_view()),

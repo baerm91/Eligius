@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 
 from ..authentication import QueryParamTokenAuthentication
 from ..models import (
+    AvBeizeichen,
     AvBildtyp,
     Muenzstand,
     Muenztyp,
@@ -36,6 +37,7 @@ from ..models import (
 )
 from ..permissions import AuthenticatedReadStaffModelWrite, staff_with_perms
 from ..serializers import MuenztypFilterSerializer, MuenztypSerializer
+from ..services.beizeichen import normalize_beizeichen_name
 from ..services.type_metadata import process_download_infos
 from .utils import _request_object
 
@@ -194,6 +196,8 @@ def _lookup_by_name_or_nomisma(model, value, *, strict=False):
     clean = _clean_concordia_value(value)
     if not clean:
         return None
+    if model in (AvBeizeichen, RvBeizeichen):
+        clean = normalize_beizeichen_name(clean)
     candidates = _nomisma_candidates(clean)
     if strict:
         match = Q(name__iexact=clean)
@@ -575,6 +579,10 @@ class ConcordiaMuenztypCreateView(APIView):
             obj.Ref = _lookup_ref(payload.get("Ref"), payload.get("RefId"))
             obj.av_bildtyp = _lookup_by_id_or_name(AvBildtyp, payload.get("av_bildtyp"), payload.get("av_bildtyp_label"))
             obj.rv_bildtyp = _lookup_by_id_or_name(RvBildtyp, payload.get("rv_bildtyp"), payload.get("rv_bildtyp_label"))
+            if strict and payload.get("av_beizeichen"):
+                obj.av_beizeichen = _lookup_by_name_or_nomisma(AvBeizeichen, payload["av_beizeichen"], strict=True)
+                if not obj.av_beizeichen:
+                    return Response({"error": "Aversbeizeichen fehlt oder ist mehrdeutig."}, status=409)
             obj.rv_beizeichen = _lookup_by_name_or_nomisma(RvBeizeichen, payload.get("rv_beizeichen") or payload.get("rv_beizeichen_suggestion") or payload.get("mintMark"), strict=strict)
             if "OffizinSymbol" in globals():
                 obj.rv_offizin_symbol = _lookup_by_name_or_nomisma(OffizinSymbol, payload.get("rv_offizin_symbol") or payload.get("rv_offizin_symbol_suggestion") or payload.get("officinaMark"), strict=strict)
@@ -847,12 +855,12 @@ class MuenztypFilterView(APIView):
 
         # --- mintMark (rv_beizeichen.name; der Serializer liefert rv_*) ---
         mint_marks = request.query_params.getlist('mintMark')
-        mint_marks = [m.strip() for m in mint_marks if m.strip()]
+        mint_marks = [normalize_beizeichen_name(m) for m in mint_marks if m.strip()]
         if mint_marks:
             qs = qs.filter(rv_beizeichen__name__in=mint_marks)
 
         # --- mintMark_search (text search) ---
-        mintmark_search = (request.query_params.get('mintMark_search') or '').strip()
+        mintmark_search = normalize_beizeichen_name((request.query_params.get('mintMark_search') or '').strip())
         if mintmark_search:
             qs = qs.filter(rv_beizeichen__name__iregex=self._wildcard_mintmark_regex(mintmark_search))
 

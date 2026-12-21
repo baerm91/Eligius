@@ -89,3 +89,10 @@ class CitationGroupTests(TestCase):
         self.assertEqual(result.status_code, 201, result.data)
         self.assertEqual(result.data["unresolved"], [])
         self.assertEqual(client.post(path, data, format="json").status_code, 409)
+        from slg.models import AvBeizeichen
+        path += "avbeizeichen/"
+        data.update(muenztyptitel="Series AV", av_beizeichen="A/-//-")
+        self.assertEqual(client.post(path, data, format="json").status_code, 409)
+        mark = AvBeizeichen.objects.create(name="A/-//-")
+        self.assertEqual(client.post(path, data, format="json").status_code, 201)
+        self.assertEqual(type(typ).objects.get(muenztyptitel="Series AV").av_beizeichen_id, mark.pk)

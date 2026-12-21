@@ -1,6 +1,7 @@
 from django.shortcuts import render
 from rest_framework import serializers
 from .models import *
+from .services.beizeichen import find_duplicate_beizeichen, normalize_beizeichen_name
 from django.template.loader import render_to_string
 from django.utils.translation import gettext_lazy as _
 from django.urls import reverse
@@ -84,6 +85,16 @@ class AvBeizeichenSerializer(serializers.ModelSerializer):
         model = AvBeizeichen
         fields = ['id', 'name']
 
+    def validate_name(self, value):
+        normalized = normalize_beizeichen_name(value)
+        if normalized and find_duplicate_beizeichen(
+            self.Meta.model,
+            normalized,
+            exclude_pk=getattr(self.instance, 'pk', None),
+        ):
+            raise serializers.ValidationError('Ein Beizeichen mit diesem Namen existiert bereits.')
+        return normalized
+
 class AvOffizinSerializer(serializers.ModelSerializer):
     class Meta:
         model = AvOffizin
@@ -93,6 +104,16 @@ class RvBeizeichenSerializer(serializers.ModelSerializer):
     class Meta:
         model = RvBeizeichen
         fields = ['id', 'name']
+
+    def validate_name(self, value):
+        normalized = normalize_beizeichen_name(value)
+        if normalized and find_duplicate_beizeichen(
+            self.Meta.model,
+            normalized,
+            exclude_pk=getattr(self.instance, 'pk', None),
+        ):
+            raise serializers.ValidationError('Ein Beizeichen mit diesem Namen existiert bereits.')
+        return normalized
 
 class RvOffizinSerializer(serializers.ModelSerializer):
     class Meta:
