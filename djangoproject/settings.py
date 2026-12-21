@@ -378,5 +378,9 @@ DEFAULT_AUTO_FIELD = 'django.db.models.AutoField'
 
 STATIC_URL = '/static/'
 STATIC_ROOT = os.getenv('DJANGO_STATIC_ROOT', '/djangoproject/site/public/static')
+LSNOE_PHOTO_INDEX = os.getenv(
+    'LSNOE_PHOTO_INDEX',
+    '/app/static/.eligius-private/photos.json' if STATIC_ROOT == '/app/static' else '',
+)
 
 SLG_BILDER_STATIC_SUBDIR = 'slg_bilder'

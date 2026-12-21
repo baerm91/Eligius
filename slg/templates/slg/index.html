@@ -95,7 +95,9 @@
         {% if paket.homepage_preview_objects %}
           <a href="{% url 'Objekt' paket.homepage_preview_objects.0.obj_id %}" class="context-object-stack" aria-label="{% translate 'Zum Beispielobjekt' %}">
             {% for obj in paket.homepage_preview_objects %}
+            {% if obj.thumbnail_av_url or obj.thumbnail_rv_url or obj.av_url or obj.rv_url %}
               <img src="{{ obj.thumbnail_av_url|default:obj.thumbnail_rv_url|default:obj.av_url|default:obj.rv_url|default:'' }}" alt="{{ obj.objekttitel|default:object_fallback_label|striptags }}" class="context-object-photo" loading="lazy" decoding="async">
+            {% endif %}
             {% endfor %}
           </a>
         {% elif paket.darstellungsart == 'frontcover' %}
@@ -172,7 +174,9 @@
         {% if paket.homepage_preview_objects %}
         <div class="context-thumb-strip" aria-label="{% translate 'Objektbeispiele' %}">
           {% for obj in paket.homepage_preview_objects %}
+            {% if obj.thumbnail_av_url or obj.thumbnail_rv_url or obj.av_url or obj.rv_url %}
             <img src="{{ obj.thumbnail_av_url|default:obj.thumbnail_rv_url|default:obj.av_url|default:obj.rv_url|default:'' }}" alt="{{ obj.objekttitel|default:object_fallback_label|striptags }}" class="context-thumb" loading="lazy" decoding="async">
+            {% endif %}
           {% endfor %}
         </div>
         {% endif %}
@@ -209,7 +213,9 @@
         </div>
         <div class="context-related-thumbs" aria-label="{% translate 'Objektbeispiele' %}">
           {% for obj in paket.homepage_preview_objects %}
+            {% if obj.thumbnail_av_url or obj.thumbnail_rv_url or obj.av_url or obj.rv_url %}
             <img src="{{ obj.thumbnail_av_url|default:obj.thumbnail_rv_url|default:obj.av_url|default:obj.rv_url|default:'' }}" alt="{{ obj.objekttitel|default:object_fallback_label|striptags }}" class="context-related-thumb" loading="lazy" decoding="async">
+            {% endif %}
           {% empty %}
             <div class="context-related-empty-thumb"><i class="bi bi-collection"></i></div>
             <div class="context-related-empty-thumb"><i class="bi bi-collection"></i></div>

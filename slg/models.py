@@ -1,5 +1,6 @@
 import re
 
+from .photo_index import available_photos
 from django import forms
 from django.conf import settings
 from django.db import models
@@ -111,10 +112,12 @@ def build_bild_urls_for_invnr(invnr, slg=None, slgteil=None):
 	if not basis_url or not resolved_invnr:
 		return None
 
+	local = basis_url.rstrip('/') in (RA_PHOTO_ROOT.rstrip('/'), '/fotos/LSNOE/UHA')
+	inventory = available_photos() if local else None
 	fallback = None
 	if basis_url.rstrip('/') == RA_PHOTO_ROOT.rstrip('/'):
 		basis_url = RA_PHOTO_ROOT
-		if slgteil and slg and (slg.bildurl or '').startswith(('http://', 'https://')):
+		if inventory is None and slgteil and slg and (slg.bildurl or '').startswith(('http://', 'https://')):
 			fallback = build_bild_urls_for_invnr(invnr, slg)
 		match = re.fullmatch(r'CAR-N-([1-9][0-9]*)', resolved_invnr)
 		if match:
@@ -129,6 +132,8 @@ def build_bild_urls_for_invnr(invnr, slg=None, slgteil=None):
 		'thumbnail_av': f"{basis_url}thumbnails/{resolved_invnr}{endung_av}.webp",
 		'thumbnail_rv': f"{basis_url}thumbnails/{resolved_invnr}{endung_rv}.webp"
 	}
+	if inventory is not None:
+		return {key: url for key, url in urls.items() if url in inventory}
 	if fallback:
 		urls.update({key + '_alt': fallback[key] for key in urls})
 	elif resolved_invnr_alt and resolved_invnr_alt != resolved_invnr:
@@ -1973,7 +1978,7 @@ class MuenztypObjektAnzeige(models.Model):
 	def get_bild_urls(self):
 		"""Bevorzugt live aus Slg/SlgTeil berechnete URLs, fällt sonst auf Cachewerte zurück."""
 		resolved_urls = build_bild_urls_for_invnr(self.invnr, self.slg_fk, self.slgteil_fk)
-		if resolved_urls:
+		if resolved_urls is not None:
 			return resolved_urls
 		return {
 			'av': self.av_url,

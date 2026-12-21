@@ -17,6 +17,7 @@ from ..models import Obj
 from ..services import browse_cache
 from ..services.search import _get_filtered_mtoa_queryset
 from .utils import json_for_script
+from .packages import _refresh_mtoa_image_urls_from_objects
 
 logger = logging.getLogger(__name__)
 
@@ -265,6 +266,7 @@ def objekt_list_view_mtoa(request):
     except EmptyPage:
         qs = paginator.page(paginator.num_pages)
 
+    _refresh_mtoa_image_urls_from_objects(qs)
     context_key = 'unbestimmt' if is_unbestimmt else 'default'
     parameters = FILTER_PARAMETERS.get(context_key, {})
 

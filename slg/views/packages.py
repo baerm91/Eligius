@@ -163,6 +163,7 @@ def _refresh_mtoa_image_urls_from_objects(entries):
         for obj in (
             Obj.objects
             .filter(id__in=obj_ids)
+            .only('id', 'invnr', 'Slg', 'SlgTeil')
             .select_related('Slg', 'SlgTeil', 'SlgTeil__idfk_Slg_SlgTeil')
         )
     }
@@ -172,11 +173,13 @@ def _refresh_mtoa_image_urls_from_objects(entries):
         if not obj:
             continue
 
-        bild_urls = obj.get_bild_urls() or {}
-        entry.av_url = bild_urls.get('av') or entry.av_url
-        entry.rv_url = bild_urls.get('rv') or entry.rv_url
-        entry.thumbnail_av_url = bild_urls.get('thumbnail_av') or entry.thumbnail_av_url
-        entry.thumbnail_rv_url = bild_urls.get('thumbnail_rv') or entry.thumbnail_rv_url
+        bild_urls = obj.get_bild_urls()
+        if bild_urls is None:
+            continue
+        entry.av_url = bild_urls.get('av') or ''
+        entry.rv_url = bild_urls.get('rv') or ''
+        entry.thumbnail_av_url = bild_urls.get('thumbnail_av') or ''
+        entry.thumbnail_rv_url = bild_urls.get('thumbnail_rv') or ''
         entry.av_alt_url = bild_urls.get('av_alt') or ''
         entry.rv_alt_url = bild_urls.get('rv_alt') or ''
         entry.thumbnail_av_alt_url = bild_urls.get('thumbnail_av_alt') or ''

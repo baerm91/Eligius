@@ -32,7 +32,7 @@
                data-fallback-src="{{ obj.av_url|default:'' }}"
                data-fallback-srcs="{{ obj.thumbnail_av_alt_url|default:'' }}|{{ obj.av_url|default:'' }}|{{ obj.av_alt_url|default:'' }}"
                alt="{% trans 'Avers' %}"  class="preview-image"
-               onerror="const tried=(this.dataset.triedSrcs||'').split('|').filter(Boolean); if(this.src) tried.push(this.src); this.dataset.triedSrcs=tried.join('|'); const pool=(this.dataset.fallbackSrcs||'')+'|'+(this.dataset.fallbackSrc||''); const next=pool.split('|').filter(Boolean).find(s=>!tried.includes(s)); if (next) { this.src=next; } else { this.style.display='none'; const ph=this.parentNode.querySelector('.placeholder-text'); if(ph) ph.style.display='flex'; }">
+               onerror="const tried=(this.dataset.triedSrcs||'').split('|').filter(Boolean); if(this.src) tried.push(this.src); this.dataset.triedSrcs=tried.join('|'); const pool=(this.dataset.fallbackSrcs||'')+'|'+(this.dataset.fallbackSrc||''); const next=pool.split('|').filter(Boolean).map(s=>new URL(s,document.baseURI).href).find(s=>!tried.includes(s)); if (next) { this.src=next; } else { this.style.display='none'; const ph=this.parentNode.querySelector('.placeholder-text'); if(ph) ph.style.display='flex'; }">
         {% endif %}
         <div class="placeholder-text"{% if not av_primary_src %} style="display:flex;"{% endif %}>
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
@@ -50,7 +50,7 @@
                data-fallback-src="{{ obj.rv_url|default:'' }}"
                data-fallback-srcs="{{ obj.thumbnail_rv_alt_url|default:'' }}|{{ obj.rv_url|default:'' }}|{{ obj.rv_alt_url|default:'' }}"
                alt="{% trans 'Revers' %}" class="preview-image"
-               onerror="const tried=(this.dataset.triedSrcs||'').split('|').filter(Boolean); if(this.src) tried.push(this.src); this.dataset.triedSrcs=tried.join('|'); const pool=(this.dataset.fallbackSrcs||'')+'|'+(this.dataset.fallbackSrc||''); const next=pool.split('|').filter(Boolean).find(s=>!tried.includes(s)); if (next) { this.src=next; } else { this.style.display='none'; const ph=this.parentNode.querySelector('.placeholder-text'); if(ph) ph.style.display='flex'; }">
+               onerror="const tried=(this.dataset.triedSrcs||'').split('|').filter(Boolean); if(this.src) tried.push(this.src); this.dataset.triedSrcs=tried.join('|'); const pool=(this.dataset.fallbackSrcs||'')+'|'+(this.dataset.fallbackSrc||''); const next=pool.split('|').filter(Boolean).map(s=>new URL(s,document.baseURI).href).find(s=>!tried.includes(s)); if (next) { this.src=next; } else { this.style.display='none'; const ph=this.parentNode.querySelector('.placeholder-text'); if(ph) ph.style.display='flex'; }">
         {% endif %}
         <div class="placeholder-text"{% if not rv_primary_src %} style="display:flex;"{% endif %}>
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">

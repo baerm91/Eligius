@@ -168,6 +168,7 @@ def neuerschliessungen(request):
     except EmptyPage:
         latest_entries = paginator.page(paginator.num_pages)
 
+    _refresh_mtoa_image_urls_from_objects(latest_entries)
     return render(request, 'slg/neuerschliessungen.html', {
         'latest_entries': latest_entries,
     })
@@ -374,6 +375,7 @@ def TypView(request, id):
     # ---------------------------------------------------------------
     # 4. Template Kontext
     # ---------------------------------------------------------------
+    _refresh_mtoa_image_urls_from_objects(objekte_page)
     seo = muenztyp_meta(obj, personen, paginator.count)
     first_with_image = next((o for o in objekte_page if o.av_url or o.thumbnail_av_url), None)
     if first_with_image:

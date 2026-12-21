@@ -55,3 +55,29 @@ class LocalPhotoTests(SimpleTestCase):
         for photo in ("RA/1000-1999/CAR-N-1000a00.jpg", "UHA/thumbnails/NUM-5748.457r00.webp"):
             path = "/fotos/LSNOE/" + photo
             self.assertRedirects(self.client.get(path), "/static" + path, fetch_redirect_response=False)
+
+    def test_inventory_changes_without_restart_and_suppresses_stale_cache(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from .models import MuenztypObjektAnzeige
+
+        row = MuenztypObjektAnzeige(invnr='CAR-N-1000', slg_fk=self.collection,
+                                   slgteil_fk=self.part, av_url='https://example.org/stale.jpg')
+        base = '/fotos/LSNOE/RA/1000-1999/'
+        av = base + 'CAR-N-1000a00.jpg'
+        thumb = base + 'thumbnails/CAR-N-1000a00.webp'
+        with TemporaryDirectory() as folder:
+            index = Path(folder) / 'photos.json'
+            with self.settings(LSNOE_PHOTO_INDEX=index):
+                self.assertEqual(row.get_bild_urls, {})
+                index.write_text(json.dumps([av]))
+                self.assertEqual(row.get_bild_urls, {'av': av})
+                replacement = index.with_suffix('.tmp')
+                replacement.write_text(json.dumps([av, thumb]))
+                replacement.replace(index)
+                self.assertEqual(row.get_bild_urls, {'av': av, 'thumbnail_av': thumb})
+                row.invnr = 'CAR-N-10000'
+                self.assertEqual(row.get_bild_urls, {})
+                self.part.bilder_lokal = False
+                self.assertTrue(row.get_bild_urls['av'].startswith('https://example.org/'))
