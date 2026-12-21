@@ -58,6 +58,11 @@ def resolve_bildpfad(slg=None, slgteil=None):
 				slg_obj and slg_obj.lokaler_ordnername == 'LSNOE'
 				and slgteil_obj.lokaler_unterordner == 'RA')):
 			return RA_PHOTO_ROOT
+		if slgteil_obj and (slgteil_obj.lokaler_unterordner == 'LSNOE/UHA' or (
+				slg_obj and not slg_obj.lokaler_ordnername and not slgteil_obj.lokaler_unterordner
+				and slg_obj.name == 'Landessammlungen Niederösterreich'
+				and slgteil_obj.name == 'Urgeschichte und Historische Archäologie')):
+			return '/fotos/LSNOE/UHA/'
 		static_subdir = getattr(settings, 'SLG_BILDER_STATIC_SUBDIR', 'slg_bilder')
 		parts = [
 			settings.STATIC_URL.rstrip('/'),

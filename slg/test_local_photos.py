@@ -43,3 +43,15 @@ class LocalPhotoTests(SimpleTestCase):
         self.collection.bildurl = None
         self.assertEqual(build_bild_urls_for_invnr("CAR-N-1b", self.collection, self.part)["av"],
                          "/fotos/LSNOE/RA/CAR-N-1ba00.jpg")
+
+    def test_uha_default_photo_folder(self):
+        self.collection.name = "Landessammlungen Niederösterreich"
+        self.collection.lokaler_ordnername = self.part.lokaler_unterordner = None
+        self.part.name = "Urgeschichte und Historische Archäologie"
+        urls = build_bild_urls_for_invnr("NUM-5748.457", self.collection, self.part)
+        self.assertEqual(urls["av"], "/fotos/LSNOE/UHA/NUM-5748.457a00.jpg")
+
+    def test_temporary_photo_redirect(self):
+        for photo in ("RA/1000-1999/CAR-N-1000a00.jpg", "UHA/thumbnails/NUM-5748.457r00.webp"):
+            path = "/fotos/LSNOE/" + photo
+            self.assertRedirects(self.client.get(path), "/static" + path, fetch_redirect_response=False)

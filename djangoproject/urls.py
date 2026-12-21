@@ -18,14 +18,14 @@ Add django_select to your urlconf if you use any ModelWidgets:
 url(r'^select2/', include('django_select2.urls')),
 """
 from django.contrib import admin
-from django.urls import path, include
+from django.urls import path, include, re_path
 from django.conf import settings
 from django.conf.urls.static import static
 from django.views.decorators.cache import cache_page
 from django.views.decorators.csrf import csrf_protect
 from slg.language_views import switch_language
 from django.views.i18n import JavaScriptCatalog
-from django.views.generic import TemplateView
+from django.views.generic import RedirectView, TemplateView
 from django.views.decorators.http import last_modified
 from django.utils import timezone
 from rest_framework import routers, serializers, viewsets
@@ -53,6 +53,12 @@ if not settings.DEBUG:
     ui_js_view = last_modified(lambda request, **kwargs: _ui_js_last_modified)(cache_page(60 * 60 * 6)(ui_js_view))
 
 urlpatterns = [
+    # Temporary bridge until nginx serves /fotos/ directly, bypassing Django.
+    re_path(
+        r"^fotos/LSNOE/(?P<photo>(?:RA/(?:[0-9]+-[0-9]+/)?|UHA/)"
+        r"(?:thumbnails/)?[\w-][\w.-]*\.(?:jpg|webp))\Z",
+        RedirectView.as_view(url="/static/fotos/LSNOE/%(photo)s", permanent=False),
+    ),
     path('google08d264f6f3dcadbd.html', TemplateView.as_view(
         template_name='slg/google08d264f6f3dcadbd.html',
     )),
