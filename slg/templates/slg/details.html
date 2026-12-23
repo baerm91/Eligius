@@ -160,7 +160,11 @@
                     {% if coin_data.slg %}
                         <div class="detail-row">
                             <div class="detail-label">{% translate "Sammlung:" %}</div>
-                            <div class="detail-value"><a href="/browse/?Slg={{ coin_data.slg.id }}" title="{% translate 'Durchsuchen' %}">{{ coin_data.slg|display_label }}</a></div>
+                            <div class="detail-value"><a href="/browse/?Slg={{ coin_data.slg.id }}" title="{% translate 'Durchsuchen' %}">{{ coin_data.slg|display_label }}</a>
+                                {% blocktranslate asvar slg_info_label with name=coin_data.slg|display_label %}Details zu {{ name }} öffnen{% endblocktranslate %}
+                                <a href="{% url 'Sammlung' id=coin_data.slg.id %}" title="{{ slg_info_label }}" aria-label="{{ slg_info_label }}">
+                                    <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                                </a></div>
                         </div>
                     {% endif %}
                     {% if coin_data.slgteil %}

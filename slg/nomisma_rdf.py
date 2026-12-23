@@ -17,6 +17,7 @@ nur Münzen exportiert, die einem Online-Typenkorpus zugeordnet werden können �
 ohne Typ-URI kann Nomisma ein Objekt nicht verwenden.
 """
 import os
+import re
 import tempfile
 import time
 from datetime import date
@@ -79,19 +80,28 @@ def is_type_series_uri(uri):
     return False
 
 
+def _variant(prefix='', *, object_reference=False):
+    # Altdaten enthalten mitunter nur „var.“ oder „Bildvar.“ im Zitat.
+    fields = ['nummer'] if object_reference else ['nummer', 'muenztyptitel']
+    condition = Q(**{prefix + 'nach': True}) | Q(**{prefix + 'variante__isnull': False})
+    for field in fields:
+        condition |= Q(**{prefix + field + '__icontains': 'var.'})
+    return condition
+
+
 def _objects_with_type_links(slg):
     concordances = Muenztyp.objects.filter(
         workflow__name__iexact=CONTROLLED_WORKFLOW_NAME, link__icontains=NUMISMATICS_HOST,
-    ).exclude(nach=True).only('pk', 'link').order_by('pk')
+    ).exclude(_variant()).only('pk', 'link').order_by('pk')
     return (
         Obj.objects.filter(Slg=slg, workflow__name__iexact=CONTROLLED_WORKFLOW_NAME, faelschung__isnull=True)
         .filter(Q(Typ__isnull=True) | Q(Typ__workflow__name__iexact=CONTROLLED_WORKFLOW_NAME))
-        .exclude(Typ_unsicher=True)
-        # „nach“/Variante: das Objekt entspricht dem zitierten Typ nicht genau.
-        .exclude(obj_ref__nach=True)
-        .select_related('Typ')
+        .filter(Q(Untertyp__isnull=True) | Q(Untertyp__workflow__name__iexact=CONTROLLED_WORKFLOW_NAME))
+        .exclude(_variant('Typ__') | _variant('Untertyp__') | _variant('obj_ref__', object_reference=True))
+        .select_related('Typ__Ref')
         .prefetch_related(
-            Prefetch('obj_ref_set', queryset=Obj_Ref.objects.only('id', 'idfk_Obj_id', 'link', 'nach').order_by('id')),
+            Prefetch('obj_ref_set', queryset=Obj_Ref.objects.select_related('idfk_Ref').only(
+                'id', 'idfk_Obj_id', 'link', 'nach', 'idfk_Ref__abk').order_by('id')),
             Prefetch('Typ__Konkordanz', queryset=concordances, to_attr='nomisma_concordances'),
         )
         .order_by('id')
@@ -113,16 +123,27 @@ def get_nomisma_export_queryset(slg):
 def type_series_item_uri(obj):
     """Direkter Typ-Link, exaktes Objektzitat oder eindeutige numismatics.org-Konkordanz."""
     typ = obj.Typ
-    if typ and not typ.nach and is_type_series_uri(typ.link):
+    refs = list(obj.obj_ref_set.all())
+    citations = [ref.idfk_Ref.abk for ref in refs]
+    if typ:
+        citations.extend([typ.muenztyptitel, typ.Ref.abk if typ.Ref else None])
+    needs_ric = any(re.match(r'\s*(MIR|LRBC)\b', value or '', re.I) for value in citations)
+
+    def usable(link):
+        if not is_type_series_uri(link):
+            return False
+        return not needs_ric or urlsplit(link).path.startswith('/ocre/id/ric.')
+
+    if typ and usable(typ.link):
         return typ.link
-    for ref in obj.obj_ref_set.all():
-        if not ref.nach and is_type_series_uri(ref.link):
+    for ref in refs:
+        if usable(ref.link):
             return ref.link
-    if not typ or typ.nach:
+    if not typ:
         return None
     concordance_types = {}
     for concordance in typ.nomisma_concordances:
-        if is_type_series_uri(concordance.link):
+        if usable(concordance.link):
             parsed = urlsplit(concordance.link)
             host = (parsed.hostname or '').lower()
             if host == NUMISMATICS_HOST or host.endswith('.' + NUMISMATICS_HOST):
@@ -135,7 +156,7 @@ def type_series_item_uri(obj):
 
 def count_exportable(slg):
     """Anzahl der Münzen mit demselben Typ-Link-Kriterium wie im Dump."""
-    objects = _objects_with_type_links(slg).only('pk', 'Typ_id', 'Typ__link', 'Typ__nach')
+    objects = _objects_with_type_links(slg).only('pk', 'Typ_id', 'Typ__link', 'Typ__muenztyptitel', 'Typ__Ref__abk')
     return sum(bool(type_series_item_uri(obj)) for obj in objects.iterator(chunk_size=CHUNK_SIZE))
 
 
@@ -362,6 +383,7 @@ def iter_collection_rdf(slg, request):
                 _literal('dcterms:title', titles.get(obj.id) or obj.titel or (obj.Typ.titel if obj.Typ else '')
                          or f'{slg.name} {obj.invnr}', 'de'),
                 _literal('dcterms:identifier', obj.invnr),
+                _literal('dcterms:description', 'Typenzuweisung unsicher', 'de') if obj.Typ_unsicher else '',
                 _literal('dcterms:publisher', slg.name),
                 _resource('nmo:hasCollection', collection),
                 _resource('nmo:hasTypeSeriesItem', type_uri),
@@ -398,7 +420,7 @@ def cache_path(slg):
     if not getattr(settings, 'ELIGIUS_PUBLIC_BASE_URL', ''):
         return None  # Ohne feste Basis-URL hinge der Inhalt vom Host des Requests ab.
     directory = Path(getattr(settings, 'ELIGIUS_NOMISMA_CACHE_DIR', Path(tempfile.gettempdir()) / 'eligius-nomisma'))
-    return directory / f'collection-{slg.id}.rdf'
+    return directory / f'collection-{slg.id}-v2.rdf'
 
 
 def _discard(tmp):

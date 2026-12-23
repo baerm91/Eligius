@@ -120,7 +120,7 @@ class NomismaExportTests(TestCase):
         ok = self.obj('OK')
         self.obj('DRAFT', workflow=self.draft)
         self.obj('FAKE', faelschung=Faelschung.objects.create(name='Moderne Fälschung'))
-        self.obj('UNSURE', Typ_unsicher=True)
+        self.obj('SUBDRAFT', Untertyp=Muenztyp.objects.create(muenztyptitel='Sub', workflow=self.draft))
         draft_typ = Muenztyp.objects.create(muenztyptitel='Entwurf', link=OCRE + 'x', workflow=self.draft)
         self.obj('TYPDRAFT', Typ=draft_typ)
         variant = self.obj('VARIANT')
@@ -129,10 +129,10 @@ class NomismaExportTests(TestCase):
         self.obj('NOLINK', Typ=no_link)
         _, content = self.dump()
         self.assertIn(f'/objekt/{ok.id}/'.encode(), content)
-        for invnr in ('DRAFT', 'FAKE', 'UNSURE', 'TYPDRAFT', 'VARIANT', 'NOLINK'):
+        for invnr in ('DRAFT', 'FAKE', 'SUBDRAFT', 'TYPDRAFT', 'VARIANT', 'NOLINK'):
             self.assertNotIn(f'>{invnr}<'.encode(), content, invnr)
 
-    def test_type_variant_uses_exact_object_reference(self):
+    def test_type_variant_excluded_even_with_exact_object_reference(self):
         variant_typ = Muenztyp.objects.create(muenztyptitel='RIC 101 var.', link=OCRE, nach=True,
                                               workflow=self.controlled)
         plain = self.obj('VARTYP', Typ=variant_typ)
@@ -141,14 +141,31 @@ class NomismaExportTests(TestCase):
                                link='http://numismatics.org/ocre/id/ric.2_1(2).dom.102')
         graph, _ = self.dump()
         self.assertNotIn((self.uri(plain), RDF.type, NMO.NumismaticObject), graph)
-        self.assertIn((self.uri(exact), NMO.hasTypeSeriesItem,
-                       URIRef('http://numismatics.org/ocre/id/ric.2_1(2).dom.102')), graph)
+        self.assertNotIn((self.uri(exact), RDF.type, NMO.NumismaticObject), graph)
+        self.assertEqual(count_exportable(self.slg), 0)
+
+    def test_correction_and_uncertainty_are_exported_but_legacy_variants_are_not(self):
+        corrected = Muenztyp.objects.create(muenztyptitel='RIC 101 corr. (Rv.)', link=OCRE,
+                                            workflow=self.controlled)
+        coin = self.obj('CORR', Typ=corrected, Typ_unsicher=True)
+        variant = Muenztyp.objects.create(muenztyptitel='RIC 101 var. (Av.)', link=OCRE,
+                                          workflow=self.controlled)
+        self.obj('VAR', Typ=variant)
+        self.obj('SUBVAR', Untertyp=variant)
+        Obj_Ref.objects.create(idfk_Obj=self.obj('REFVAR'), idfk_Ref=self.ref, nummer='1 var.', nach=False)
+        graph, _ = self.dump()
+        self.assertEqual(graph.value(self.uri(coin), NMO.hasTypeSeriesItem), URIRef(OCRE))
+        self.assertIn((self.uri(coin), DCTERMS.description, Literal('Typenzuweisung unsicher', lang='de')), graph)
+        self.assertEqual(count_exportable(self.slg), 1)
 
     def test_mir_and_lrbc_concordances_export_the_ocre_type(self):
         coins = []
         for citation in ('MIR 36,43,44', 'LRBC'):
             primary = Muenztyp.objects.create(muenztyptitel=f'{citation} 1', workflow=self.controlled,
                                                Ref=Ref.objects.create(abk=citation), nummer='1')
+            primary.Konkordanz.add(Muenztyp.objects.create(
+                muenztyptitel=f'{citation} unrelated', workflow=self.controlled,
+                link='http://numismatics.org/crro/id/rrc-476.1b'))
             self.typ.Konkordanz.add(primary)
             coins.append(self.obj(citation, Typ=primary))
         graph, _ = self.dump()

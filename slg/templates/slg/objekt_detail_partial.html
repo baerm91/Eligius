@@ -8,7 +8,9 @@
     {% if Obj.Slg %}
         <div class="detail-row">
             <div class="detail-label">{% translate "Sammlung:" %}</div>
-            <div class="detail-value"><a href="/browse/?Slg={{ Obj.Slg.id }}" title="{% translate 'Durchsuchen' %}">{{ Obj.Slg }}</a></div>
+            <div class="detail-value"><a href="/browse/?Slg={{ Obj.Slg.id }}" title="{% translate 'Durchsuchen' %}">{{ Obj.Slg }}</a>
+                {% blocktranslate asvar slg_info_label with name=Obj.Slg %}Details zu {{ name }} öffnen{% endblocktranslate %}
+                <a href="{% url 'Sammlung' id=Obj.Slg.id %}" title="{{ slg_info_label }}" aria-label="{{ slg_info_label }}"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a></div>
         </div>
     {% endif %}
     <div class="detail-row">
