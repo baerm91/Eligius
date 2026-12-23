@@ -200,6 +200,13 @@ def _lookup_by_name_or_nomisma(model, value, *, strict=False):
         clean = normalize_beizeichen_name(clean)
     candidates = _nomisma_candidates(clean)
     if strict:
+        if model is Mzstaette:
+            # A confirmed mint name or full URI identifies the catalogue entry,
+            # even if another entry carries the same Nomisma suffix.
+            field = "name_nom_id" if clean.startswith(("http://", "https://")) else "name__iexact"
+            exact = list(model.objects.filter(**{field: clean})[:2])
+            if exact:
+                return exact[0] if len(exact) == 1 else None
         match = Q(name__iexact=clean)
         if hasattr(model, "name_nom_id"):
             suffix = clean.rstrip("/").split("/")[-1]

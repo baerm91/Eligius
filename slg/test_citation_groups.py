@@ -96,3 +96,12 @@ class CitationGroupTests(TestCase):
         mark = AvBeizeichen.objects.create(name="A/-//-")
         self.assertEqual(client.post(path, data, format="json").status_code, 201)
         self.assertEqual(type(typ).objects.get(muenztyptitel="Series AV").av_beizeichen_id, mark.pk)
+
+    def test_confirmed_mint_name_with_duplicate_nomisma_suffix(self):
+        from slg.models import Mzstaette
+        from slg.views.type_api import _lookup_by_name_or_nomisma
+        original = Mzstaette.objects.create(name="Constantinople", name_nom_id="http://nomisma.org/id/constantinople")
+        german = Mzstaette.objects.create(name="Konstantinopel", name_nom_id="https://nomisma.org/id/constantinople")
+        self.assertEqual(_lookup_by_name_or_nomisma(Mzstaette, "constantinople", strict=True), original)
+        self.assertEqual(_lookup_by_name_or_nomisma(Mzstaette, "Konstantinopel", strict=True), german)
+        self.assertEqual(_lookup_by_name_or_nomisma(Mzstaette, german.name_nom_id, strict=True), german)
