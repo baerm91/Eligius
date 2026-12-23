@@ -681,7 +681,24 @@ class AvBeizeichen(models.Model):
 		verbose_name_plural = "AvBeizeichen"
 		ordering = ['name']
 
-class AvOffizin(models.Model):
+class OffizinUniqueMixin:
+	"""Verhindert Dubletten in Admin, API, Import und Code."""
+	def _check_duplicate_offizin(self):
+		from .services.offizin import find_duplicate_offizin
+		if self.name and find_duplicate_offizin(type(self), self.name, exclude_pk=self.pk):
+			raise ValidationError({'name': 'Diese Offizin existiert bereits.'})
+
+	def clean(self):
+		super().clean()
+		self.name = (self.name or '').strip()
+		self._check_duplicate_offizin()
+
+	def save(self, *args, **kwargs):
+		self.name = (self.name or '').strip()
+		self._check_duplicate_offizin()
+		super().save(*args, **kwargs)
+
+class AvOffizin(OffizinUniqueMixin, models.Model):
 	name = models.CharField(max_length=250, verbose_name='AvOffizin')
 	
 	def __str__(self):
@@ -751,7 +768,7 @@ class RvBeizeichen(models.Model):
 		verbose_name_plural = "RvBeizeichen"
 		ordering = ['name']
 
-class RvOffizin(models.Model):
+class RvOffizin(OffizinUniqueMixin, models.Model):
 	name = models.CharField(max_length=250, verbose_name='RvOffizin')
 	
 	def __str__(self):

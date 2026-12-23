@@ -1,6 +1,7 @@
 from django.shortcuts import render
 from rest_framework import serializers
 from .models import *
+from .services.offizin import find_duplicate_offizin
 from .services.beizeichen import find_duplicate_beizeichen, normalize_beizeichen_name
 from django.template.loader import render_to_string
 from django.utils.translation import gettext_lazy as _
@@ -95,7 +96,14 @@ class AvBeizeichenSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Ein Beizeichen mit diesem Namen existiert bereits.')
         return normalized
 
-class AvOffizinSerializer(serializers.ModelSerializer):
+class OffizinNameMixin:
+    def validate_name(self, value):
+        value = value.strip()
+        if find_duplicate_offizin(self.Meta.model, value, exclude_pk=getattr(self.instance, 'pk', None)):
+            raise serializers.ValidationError('Diese Offizin existiert bereits.')
+        return value
+
+class AvOffizinSerializer(OffizinNameMixin, serializers.ModelSerializer):
     class Meta:
         model = AvOffizin
         fields = ['id', 'name']
@@ -115,7 +123,7 @@ class RvBeizeichenSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Ein Beizeichen mit diesem Namen existiert bereits.')
         return normalized
 
-class RvOffizinSerializer(serializers.ModelSerializer):
+class RvOffizinSerializer(OffizinNameMixin, serializers.ModelSerializer):
     class Meta:
         model = RvOffizin
         fields = ['id', 'name']
