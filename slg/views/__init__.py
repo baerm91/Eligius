@@ -31,6 +31,7 @@ from .api import (
     RvBeizeichenList,
     RvBildtypDetail,
     RvBildtypList,
+    OffizinSymbolList,
     RvOffizinDetail,
     RvOffizinList,
     Sek_MerkmaleList,

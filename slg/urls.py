@@ -70,6 +70,7 @@ urlpatterns = [
     path('rvbeizeichen/<int:pk>/', views.RvBeizeichenDetail.as_view()),
     path('rvoffizin/', views.RvOffizinList.as_view()),
     path('rvoffizin/<int:pk>/', views.RvOffizinDetail.as_view()),
+    path('offizinsymbol/', views.OffizinSymbolList.as_view()),
     path('workflow/', views.WorkflowList.as_view()),
     path('workflow/<int:pk>/', views.WorkflowDetail.as_view()),
     path('ref/', views.RefList.as_view()),

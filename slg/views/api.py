@@ -43,6 +43,7 @@ from ..models import (
     Ref,
     RvBeizeichen,
     RvBildtyp,
+    OffizinSymbol,
     RvOffizin,
     Sek_Merkmale,
     Slg,
@@ -67,6 +68,7 @@ from ..serializers import (
     RefSerializer,
     RvBeizeichenSerializer,
     RvBildtypSerializer,
+    OffizinSymbolSerializer,
     RvOffizinSerializer,
     Sek_MerkmaleSerializer,
     SlgSerializer,
@@ -252,7 +254,7 @@ class ObjektList(generics.ListAPIView):
     permission_classes = [AuthenticatedReadStaffModelWrite]
 
     def get_queryset(self):
-        queryset = Obj.objects.select_related('Typ', 'Typ__workflow', 'workflow', 'rv_offizin')
+        queryset = Obj.objects.select_related('Typ', 'Typ__workflow', 'workflow', 'rv_offizin', 'rv_offizin_symbol')
         invnr = self.request.query_params.get('invnr')
         if invnr:
             queryset = queryset.filter(invnr__iexact=invnr)
@@ -294,6 +296,7 @@ def objekte_bulk_api(request):
         'Typ__workflow',
         'workflow',
         'rv_offizin',
+        'rv_offizin_symbol',
     )
     for field in ('Slg', 'SlgTeil'):
         if field not in payload:
@@ -958,6 +961,17 @@ class RvOffizinDetail(generics.RetrieveUpdateAPIView):
     permission_classes = [AuthenticatedReadStaffModelWrite]
     lookup_field = 'pk'
     queryset = RvOffizin.objects.all()
+
+class OffizinSymbolList(generics.ListAPIView):
+    """Offizinszeichen und Monogramme (Obj.rv_offizin_symbol). Nur lesen, angelegt werden sie im Admin."""
+    serializer_class = OffizinSymbolSerializer
+    authentication_classes = [
+        QueryParamTokenAuthentication,
+        SessionAuthentication,
+        TokenAuthentication,
+    ]
+    permission_classes = [AuthenticatedReadStaffModelWrite]
+    queryset = OffizinSymbol.objects.order_by('name')
 
 class WorkflowList(generics.ListAPIView):
     serializer_class = WorkflowSerializer

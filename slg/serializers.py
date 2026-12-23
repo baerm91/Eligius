@@ -129,6 +129,18 @@ class RvOffizinSerializer(OffizinNameMixin, serializers.ModelSerializer):
         fields = ['id', 'name']
 
 # 3. Komplexere Serializer
+class OffizinSymbolSerializer(serializers.ModelSerializer):
+    # svg_link ohne unsichere Schemata, wie in OffizinSymbol.get_svg_html.
+    svg_link = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OffizinSymbol
+        fields = ['id', 'name', 'svg_link']
+
+    def get_svg_link(self, obj):
+        return obj._safe_http_url(obj.svg_link)
+
+
 class ObjSerializer(serializers.ModelSerializer):
     idfk_Mzstaette = MzstaettenSerializer(read_only=True)
     Slg = SlgSerializer(read_only=True)
@@ -166,10 +178,11 @@ class ObjInventorySerializer(serializers.ModelSerializer):
     Typ = TypSerializer(read_only=True)
     workflow = WorkflowSerializer(read_only=True)
     rv_offizin = RvOffizinSerializer(read_only=True)
+    rv_offizin_symbol = OffizinSymbolSerializer(read_only=True)
 
     class Meta:
         model = Obj
-        fields = ['id', 'invnr', 'Typ', 'TempTyp', 'Typ_unsicher', 'durchmesser', 'gewicht', 'stempelstellung', 'workflow', 'rv_offizin']
+        fields = ['id', 'invnr', 'Typ', 'TempTyp', 'Typ_unsicher', 'durchmesser', 'gewicht', 'stempelstellung', 'workflow', 'rv_offizin', 'rv_offizin_symbol']
 
 class ObjInventoryUpdateSerializer(serializers.ModelSerializer):
     Typ = serializers.PrimaryKeyRelatedField(
@@ -219,6 +232,7 @@ class ObjDetailSerializer(serializers.ModelSerializer):
     rv_bildtyp = RvBildtypSerializer(read_only=True)
     rv_beizeichen = RvBeizeichenSerializer(read_only=True)
     rv_offizin = RvOffizinSerializer(read_only=True)
+    rv_offizin_symbol = OffizinSymbolSerializer(read_only=True)
     Herstellungsmerkmale = HerstellungsmerkmaleSerializer(many=True, read_only=True)
     sekundaere_Merkmale = Sek_MerkmaleSerializer(many=True, read_only=True)
     Typ = TypSerializer(read_only=True)
@@ -230,7 +244,7 @@ class ObjDetailSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'invnr', 'titel', 'idfk_Muenzstand', 'idfk_Nominal', 'idfk_Mzstaette',
             'dat_von', 'dat_bis', 'dat_verb', 'avleg', 'av_bildtyp', 'av_beizeichen', 'av_offizin',
-            'rvleg', 'rv_bildtyp', 'rv_beizeichen', 'rv_offizin',
+            'rvleg', 'rv_bildtyp', 'rv_beizeichen', 'rv_offizin', 'rv_offizin_symbol',
             'TempTyp', 'gewicht', 'durchmesser', 'stempelstellung',
             'anmerkung', 'Herstellungsmerkmale', 'sekundaere_Merkmale', 'Typ', 'workflow', 'typ_personen_mit_funktion'
         ]
