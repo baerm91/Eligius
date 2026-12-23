@@ -6,7 +6,7 @@ from . import views
 from . import api_views
 from .views.api import assign_citation_group
 from .views.type_sync import TypeSyncView
-from .views.type_api import apply_review_description, apply_review_title, mark_type_reviewed
+from .views.type_api import apply_review_description, apply_review_title, mark_type_reviewed, reopen_type
 from .views.concordance_transfer import concordance_transfer_assign, concordance_transfer_list
 #from .views import MzstaettenRView
 
@@ -29,6 +29,7 @@ urlpatterns = [
     path('muenztyp/<int:type_id>/duplicate/', views.MuenztypDuplicateView.as_view()),
     path('muenztyp/<int:type_id>/datierung/', views.MuenztypDatingView.as_view()),
     path('muenztyp/<int:type_id>/kontrolliert/', mark_type_reviewed),
+    path('muenztyp/<int:type_id>/in-bearbeitung/', reopen_type),
     path('muenztyp/<int:type_id>/titel/', apply_review_title),
     path('muenztyp/<int:type_id>/beschreibung/', apply_review_description),
     path('muenztyp_from_concordia/serie/avbeizeichen/', views.ConcordiaMuenztypCreateView.as_view(), {'series': True}),

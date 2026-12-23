@@ -38,6 +38,7 @@ OPERATIONS = {
     'update_object_measurements': (Obj, ('gewicht', 'durchmesser', 'stempelstellung')),
     'update_object_note': (Obj, ('anmerkung',)),
     'update_coin_type': (Muenztyp, TYPE_FIELDS),
+    'rename_coin_type': (Muenztyp, ('muenztyptitel',)),
     'update_coin_type_legend': (Muenztyp, ('avleg', 'rvleg')),
     'set_object_workflow_status': (Obj, ('workflow',)),
     'set_coin_type_workflow_status': (Muenztyp, ('workflow',)),

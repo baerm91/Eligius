@@ -20,6 +20,7 @@ from ..authentication import QueryParamTokenAuthentication
 from ..models import (
     AvBeizeichen,
     AvBildtyp,
+    Metall,
     Muenzstand,
     Muenztyp,
     Mzstaette,
@@ -350,8 +351,42 @@ def _duplicate_konkordanz_targets(payload, default_type_id, include_source=True)
 
 # Felder, die beim Duplizieren überschrieben werden können. Concordia fragt sie per GET ab, bevor es
 # Konkordanztypen anlegt, damit ein älterer Server nie still die Datierung des Ausgangstyps kopiert.
+# „Nominal“, „Metall“, „workflow“ (ID oder genauer Name) und „quelltitel“ (23.12.2026): dieselbe Katalognummer in einem
+# anderen Nominal. „quelltitel“ = {"erwartet": bisheriger, "neu": neuer Titel} benennt den Ausgangstyp in derselben
+# Transaktion um, damit sich beide Typen durch die Nominalangabe unterscheiden.
 # „ohne_konkordanz“: Kopie wird nicht automatisch mit dem Ausgangstyp konkordiert (vgl.-Typen, 15.12.2026).
-DUPLICATE_OVERRIDES = ("muenztyptitel", "Ref", "RefId", "nummer", "link", "dat_von", "dat_bis", "dat_verb", "ohne_konkordanz")
+DUPLICATE_OVERRIDES = ("muenztyptitel", "Ref", "RefId", "nummer", "link", "dat_von", "dat_bis", "dat_verb", "ohne_konkordanz",
+                       "Nominal", "Metall", "workflow", "quelltitel")
+
+
+def _duplicate_relations(payload):
+    """Optionale Zuordnungen für die Kopie: (Felder, Fehlertext). Nur eindeutige Treffer, nie der erstbeste."""
+    values = {}
+    for key, model in (("Nominal", Nominal), ("Metall", Metall), ("workflow", Workflow)):
+        if key not in payload:
+            continue
+        raw = "" if payload[key] is None else str(payload[key]).strip()
+        if not raw and key == "Metall":
+            values["Metall_id"] = None
+            continue
+        hits = list(model.objects.filter(pk=int(raw))) if raw.isdecimal() else list(model.objects.filter(name__iexact=raw)[:2])
+        if len(hits) != 1:
+            return {}, f"{key} „{raw}“ fehlt in Eligius oder ist mehrdeutig"
+        values[key + "_id"] = hits[0].pk
+    return values, None
+
+
+def _rename_source(user, source, wanted):
+    """Ausgangstyp umbenennen (Editor-Logik: Protokoll und MTOA-Abgleich). ValueError bei Konflikt."""
+    from ..services import editor_api
+
+    new = str(wanted.get("neu") or "").strip()
+    if not new or wanted.get("erwartet") != source.muenztyptitel:
+        raise ValueError("Der Titel des Ausgangstyps wurde inzwischen geändert. Bitte neu laden.")
+    if Muenztyp.objects.filter(muenztyptitel__iexact=new).exclude(pk=source.pk).exists():
+        raise ValueError(f"„{new}“ gibt es in Eligius schon.")
+    preview = editor_api.preview(user.pk, "rename_coin_type", [source.pk], {"muenztyptitel": new})
+    editor_api.apply(user.pk, "rename_coin_type", preview["preview_token"], confirmed=True, source="concordia_nominal")
 
 
 def _duplicate_dating(payload, source):
@@ -404,6 +439,14 @@ class MuenztypDuplicateView(APIView):
         dating, dating_error = _duplicate_dating(payload, source)
         if dating_error:
             return Response({"ok": False, "error": dating_error}, status=400)
+        relations, relation_error = _duplicate_relations(payload)
+        if relation_error:
+            return Response({"ok": False, "error": relation_error}, status=400)
+        rename = payload.get("quelltitel")
+        if rename is not None and not isinstance(rename, dict):
+            return Response({"ok": False, "error": "quelltitel braucht „erwartet“ und „neu“"}, status=400)
+        if rename and not request.user.has_perm("slg.change_muenztyp"):
+            return Response({"ok": False, "error": "Keine Berechtigung, den Ausgangstyp umzubenennen"}, status=403)
         ref_requested = any(key in payload for key in ("Ref", "RefId"))
         ref_obj = _lookup_ref(payload.get("Ref"), payload.get("RefId")) if ref_requested else source.Ref
         if ref_requested and not ref_obj:
@@ -426,9 +469,14 @@ class MuenztypDuplicateView(APIView):
         if link is not None:
             data["link"] = link
         data.update(dating)
+        data.update(relations)
 
         try:
             with transaction.atomic():
+                if rename:
+                    if Muenztyp.objects.filter(muenztyptitel__iexact=title or "").exists():
+                        raise ValueError(f"„{title}“ gibt es in Eligius schon.")
+                    _rename_source(request.user, source, rename)
                 duplicate = Muenztyp.objects.create(**data)
                 _copy_muenztyp_clone_relations(source, duplicate)
                 target_ids = _duplicate_konkordanz_targets(
@@ -436,6 +484,8 @@ class MuenztypDuplicateView(APIView):
                 )
                 konkordanzen = Muenztyp.objects.filter(pk__in=target_ids).exclude(pk=duplicate.pk)
                 duplicate.Konkordanz.add(*konkordanzen)
+        except ValueError as exc:
+            return Response({"ok": False, "error": str(exc)}, status=409)
         except IntegrityError:
             return Response({"ok": False, "error": "Münztyp mit diesem Titel existiert bereits"}, status=409)
 
@@ -774,6 +824,32 @@ def mark_type_reviewed(request, type_id):
                 return Response({'error': 'Workflow „kontrolliert“ fehlt oder ist mehrdeutig.'}, status=409)
             if typ.workflow_id == targets[0].pk or version != _review_detail(typ, lock=True)['review_version']:
                 return Response({'error': 'Münztyp inzwischen geändert. Bitte neu laden und prüfen.'}, status=409)
+            action = 'set_coin_type_workflow_status'
+            preview = editor_api.preview(request.user.pk, action, [typ.pk], {'workflow': targets[0].pk})
+            editor_api.apply(request.user.pk, action, preview['preview_token'], confirmed=True,
+                             source='concordia_typenkontrolle')
+    except ValueError as exc:
+        return Response({'error': str(exc)}, status=409)
+    return Response({'ok': True, 'id': type_id, 'workflow': targets[0].name})
+
+
+@api_view(['POST'])
+@authentication_classes([QueryParamTokenAuthentication, SessionAuthentication, TokenAuthentication])
+@permission_classes([staff_with_perms('slg.change_muenztyp')])
+def reopen_type(request, type_id):
+    """Set a coin type back to "in Bearbeitung". Objects keep their own workflow."""
+    from ..services import editor_api
+
+    try:
+        with transaction.atomic():
+            typ = Muenztyp.objects.select_for_update().filter(pk=type_id).first()
+            if not typ:
+                return Response({'error': 'Münztyp nicht gefunden.'}, status=404)
+            targets = list(Workflow.objects.filter(name__iexact='in Bearbeitung')[:2])
+            if len(targets) != 1:
+                return Response({'error': 'Workflow „in Bearbeitung“ fehlt oder ist mehrdeutig.'}, status=409)
+            if typ.workflow_id == targets[0].pk:
+                return Response({'error': 'Der Münztyp steht schon auf „in Bearbeitung“. Bitte neu laden.'}, status=409)
             action = 'set_coin_type_workflow_status'
             preview = editor_api.preview(request.user.pk, action, [typ.pk], {'workflow': targets[0].pk})
             editor_api.apply(request.user.pk, action, preview['preview_token'], confirmed=True,

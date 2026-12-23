@@ -1,8 +1,9 @@
 """Duplizieren von Münztypen mit eigener Datierung (Konkordanztypen aus Concordia)."""
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission, User
 from django.test import TestCase
 
-from .models import Muenztyp, Ref
+from .models import Metall, Muenztyp, Nominal, Ref, Workflow
 from .test_bugfix_regressions import Fixtures
 
 
@@ -97,3 +98,69 @@ class MuenztypDuplicateDatingTests(Fixtures, TestCase):
         response = self.duplicate(Konkordanz='', ohne_konkordanz='nein')
         copy = Muenztyp.objects.get(pk=response.json()['created_type_id'])
         self.assertIn(self.typ, copy.Konkordanz.all())
+
+
+class MuenztypDuplicateNominalTests(Fixtures, TestCase):
+    """Dieselbe Katalognummer in einem anderen Nominal (Concordia, Sammelzuweisung)."""
+    @classmethod
+    def setUpTestData(cls):
+        cls.base_data()
+        cls.aureus, cls.denar = (Nominal.objects.create(name=name) for name in ('Aureus', 'Denar'))
+        cls.gold, cls.silver = (Metall.objects.create(name=name) for name in ('Gold', 'Silber'))
+        cls.editing = Workflow.objects.create(name='in Bearbeitung', reihenfolge=1)
+        cls.typ.muenztyptitel, cls.typ.Nominal, cls.typ.Metall = 'RIC IV Caracalla 99', cls.aureus, cls.gold
+        cls.typ.save()
+        cls.staff = User.objects.create_user('staff', password='x', is_staff=True)
+        cls.staff.user_permissions.add(*Permission.objects.filter(codename__in=('add_muenztyp', 'change_muenztyp')))
+
+    def duplicate(self, **extra):
+        payload = {'muenztyptitel': 'RIC IV Caracalla 99 (Denar)', 'link': '', 'ohne_konkordanz': True, 'Nominal': 'Denar',
+                   'Metall': 'Silber', 'workflow': 'in Bearbeitung',
+                   'quelltitel': {'erwartet': 'RIC IV Caracalla 99', 'neu': 'RIC IV Caracalla 99 (Aureus)'}, **extra}
+        payload = {key: value for key, value in payload.items() if value != 'weglassen'}
+        return self.client.post(f'/api/muenztyp/{self.typ.pk}/duplicate/', payload, content_type='application/json')
+
+    def test_copy_gets_nominal_and_source_is_renamed(self):
+        self.client.force_login(self.staff)
+        overrides = self.client.get(f'/api/muenztyp/{self.typ.pk}/duplicate/').json()['overrides']
+        self.assertTrue({'Nominal', 'Metall', 'workflow', 'quelltitel'} <= set(overrides))
+        response = self.duplicate()
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json()['type']['hasDenomination'], 'Denar')
+        copy = Muenztyp.objects.get(pk=response.json()['created_type_id'])
+        self.assertEqual((copy.muenztyptitel, copy.Nominal, copy.Metall, copy.workflow, copy.link),
+                         ('RIC IV Caracalla 99 (Denar)', self.denar, self.silver, self.editing, ''))
+        self.assertFalse(copy.Konkordanz.exists())
+        self.typ.refresh_from_db()
+        self.assertEqual((self.typ.muenztyptitel, self.typ.Nominal, self.typ.Metall, self.typ.workflow),
+                         ('RIC IV Caracalla 99 (Aureus)', self.aureus, self.gold, self.controlled))
+        self.assertTrue(LogEntry.objects.filter(object_id=str(self.typ.pk), change_message__contains='rename_coin_type').exists())
+
+    def test_without_rename_the_source_stays(self):
+        self.client.force_login(self.staff)
+        self.assertEqual(self.duplicate(quelltitel='weglassen', Metall='').status_code, 201)
+        self.typ.refresh_from_db()
+        self.assertEqual(self.typ.muenztyptitel, 'RIC IV Caracalla 99')
+        self.assertIsNone(Muenztyp.objects.get(muenztyptitel='RIC IV Caracalla 99 (Denar)').Metall)
+
+    def test_conflicts_change_nothing(self):
+        self.client.force_login(self.staff)
+        Muenztyp.objects.create(muenztyptitel='RIC belegt')
+        Nominal.objects.create(name='Doppelt')
+        Nominal.objects.create(name='Doppelt')
+        before = Muenztyp.objects.count()
+        for status, extra in ((400, {'Nominal': 'Drachme'}), (400, {'Nominal': 'Doppelt'}), (400, {'Nominal': ''}),
+                              (400, {'Metall': 999}), (400, {'quelltitel': 'x'}),
+                              (409, {'quelltitel': {'erwartet': 'anders', 'neu': 'RIC IV Caracalla 99 (Aureus)'}}),
+                              (409, {'quelltitel': {'erwartet': 'RIC IV Caracalla 99', 'neu': 'RIC belegt'}}),
+                              (409, {'muenztyptitel': 'RIC belegt'})):
+            response = self.duplicate(**extra)
+            self.assertEqual(response.status_code, status, (extra, response.content))
+        self.typ.refresh_from_db()
+        self.assertEqual((Muenztyp.objects.count(), self.typ.muenztyptitel), (before, 'RIC IV Caracalla 99'))
+
+    def test_rename_needs_change_permission(self):
+        self.staff.user_permissions.remove(Permission.objects.get(codename='change_muenztyp'))
+        self.client.force_login(self.staff)
+        self.assertEqual(self.duplicate().status_code, 403)
+        self.assertEqual(self.duplicate(quelltitel='weglassen').status_code, 201)

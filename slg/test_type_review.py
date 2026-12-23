@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import AvBildtyp, Muenztyp, Mztyp_Person, Obj, Person, RvBildtyp, Slg
+from .models import AvBildtyp, Muenztyp, Mztyp_Person, Obj, Person, RvBildtyp, Slg, Workflow
 from .test_bugfix_regressions import Fixtures
 
 
@@ -150,6 +150,25 @@ class TypeReviewTests(Fixtures, TestCase):
         self.assertEqual(typ.avleg, "neu")
         self.assertEqual(detail(), [])
         self.assertEqual(api.post(url, data, format="json").status_code, 409)
+
+    def test_reopen_controlled_type_keeps_content_and_objects(self):
+        self.base_data()
+        editing = Workflow.objects.create(name="in Bearbeitung", reihenfolge=1)
+        typ = Muenztyp.objects.create(muenztyptitel="RIC 12", avleg="A", workflow=self.controlled)
+        url = f"/api/muenztyp/{typ.pk}/in-bearbeitung/"
+        api = APIClient()
+        api.force_authenticate(User.objects.create(username="reader2", is_staff=True))
+        self.assertEqual(api.post(url, {}, format="json").status_code, 403)
+        user = User.objects.create(username="editor2", is_staff=True, is_superuser=True)
+        api.force_authenticate(user)
+        result = api.post(url, {}, format="json")
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result.json(), {"ok": True, "id": typ.pk, "workflow": "in Bearbeitung"})
+        typ.refresh_from_db()
+        self.assertEqual((typ.workflow, typ.avleg), (editing, "A"))
+        self.assertTrue(LogEntry.objects.filter(user=user, object_id=str(typ.pk)).exists())
+        self.assertEqual(api.post(url, {}, format="json").status_code, 409)
+        self.assertEqual(api.post("/api/muenztyp/999999/in-bearbeitung/", {}, format="json").status_code, 404)
 
     def test_only_open_types_even_without_workflow_or_object(self):
         self.base_data()
